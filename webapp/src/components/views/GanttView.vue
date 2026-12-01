@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Calendar, Check, Download, Plus, ZoomIn } from '@element-plus/icons-vue'
 import type { CardProperty, DependencyType, DependencyVO, GanttScale, TaskVO } from '@/types'
-import { DUE_DATE_PROPERTY_ID, START_DATE_PROPERTY_ID, hasScheduleProperties } from '@/utils/meta'
+import { BUILTIN_PROPERTIES, DUE_DATE_PROPERTY_ID, START_DATE_PROPERTY_ID, hasScheduleProperties } from '@/utils/meta'
+import { isDark } from '@/utils/theme'
 import { buildTaskTree, flattenTree, type TaskTreeNode } from '@/utils/taskTree'
 import {
   BAR_CONNECTOR_OFFSET,
@@ -135,17 +136,30 @@ const todayX = computed(() => {
 
 /** 状态属性（条体着色依据） */
 const statusProp = computed(() => props.cardProperties.find((p) => p.id === 'status'))
-const DEFAULT_COLORS: Record<string, string> = {
-  todo: '#c8ccd4',
-  in_progress: '#a9cdf3',
-  done: '#b7e0b3',
+/** 条体默认色：直接取内置「状态」属性选项色（项目内未自定义颜色时回退），与属性定义保持单一来源 */
+const DEFAULT_COLORS: Record<string, string> = Object.fromEntries(
+  (BUILTIN_PROPERTIES.find((p) => p.id === 'status')?.options ?? []).flatMap((o) =>
+    o.color ? [[o.id, o.color]] : [],
+  ),
+)
+/** 是否已选状态（未选时回退待开始浅灰，条体不描边） */
+function hasStatus(task: TaskVO): boolean {
+  const value = task.properties?.status
+  return value !== undefined && value !== null && value !== ''
 }
+/** 未选状态条色：亮色取内置「待开始」灰；暗色与背景融合一档，避免深底上出现高亮白块 */
+const unsetBarColor = computed(() => {
+  const base = DEFAULT_COLORS.todo ?? '#ededed'
+  return isDark.value ? `color-mix(in srgb, ${base} 70%, var(--el-bg-color))` : base
+})
 function barFill(task: TaskVO): string {
   const value = task.properties?.status
   const option = statusProp.value?.options?.find((o) => o.id === value || o.value === value)
   if (option?.color) return option.color
-  // 未填状态视为待开始，与图例灰色一致
-  return DEFAULT_COLORS[String(value)] ?? DEFAULT_COLORS.todo
+  // 未填状态视为待开始：亮色回退内置灰，暗色用融合背景的弱化灰
+  const fallback = DEFAULT_COLORS[String(value)]
+  if (hasStatus(task) && fallback) return fallback
+  return unsetBarColor.value
 }
 
 /** 拖拽状态 */
@@ -521,12 +535,12 @@ function rowY(index: number): number {
   return index * ROW_HEIGHT
 }
 
-/** 摘要条轮廓：长条与两端三角下标合并为单一多边形（共享边拼接在半像素滚动/缩放下会露缝） */
+/** 摘要条轮廓：细长条 + 两端三角下标合并为单一多边形（视觉弱化：条高 3px、下标更短，边缘落在整数像素避免发虚） */
 function summaryPoints(x: number, width: number, midY: number): string {
-  const cap = Math.min(6, width / 2)
-  const top = midY - 3
-  const bottom = midY + 3
-  const tip = midY + 9
+  const cap = Math.min(4, width / 2)
+  const top = midY - 2
+  const bottom = midY + 1
+  const tip = midY + 6
   const right = x + width
   return `${x},${top} ${right},${top} ${right},${tip} ${right - cap},${bottom} ${x + cap},${bottom} ${x},${tip}`
 }
@@ -618,7 +632,6 @@ onBeforeUnmount(() => {
         <span class="legend-item"><i class="legend-diamond" />{{ t('gantt.legendMilestone') }}</span>
         <span class="legend-item"><i class="legend-summary" />{{ t('gantt.legendSummary') }}</span>
         <span class="legend-item"><i class="legend-swatch legend-auto" />{{ t('gantt.autoTask') }}</span>
-        <span class="legend-item"><i class="legend-dep" />{{ t('gantt.legendDependency') }}</span>
       </div>
 
       <el-empty v-if="!scheduleBound" :description="t('gantt.noDateProperty')" :image-size="70" />
@@ -867,7 +880,7 @@ onBeforeUnmount(() => {
                       :height="BAR_HEIGHT"
                       :rx="3"
                       class="bar-body"
-                      :class="{ 'bar-auto': bar.row.scheduleMode === 'auto' }"
+                      :class="{ 'bar-plain': !hasStatus(bar.row), 'bar-auto': bar.row.scheduleMode === 'auto' }"
                       :style="{ fill: barFill(bar.row) }"
                       :title="bar.row.scheduleMode === 'auto' ? `${bar.row.title} · ${t('gantt.autoTask')}` : bar.row.title"
                       @mousedown="beginDrag($event, bar.row, 'move')"
@@ -977,7 +990,7 @@ onBeforeUnmount(() => {
   --gantt-weekend: var(--el-fill-color-light);
   --gantt-header-bg: var(--el-fill-color-light);
   --gantt-left-bg: var(--el-bg-color);
-  /* 依赖线中性灰：深于网格（border-color-lighter）、浅于摘要条（text-regular），避开待开始的#c8ccd4 */
+  /* 依赖线中性灰：深于网格（border-color-lighter），与摘要条同档（secondary），避开待开始的#ededed */
   --gantt-dep: var(--app-text-secondary);
 }
 
@@ -1021,14 +1034,11 @@ onBeforeUnmount(() => {
   display: inline-block;
 }
 
-/* 自动计划图例：斜纹填充 + 虚线描边，与条体 bar-auto 样式呼应 */
+/* 自动计划图例：蓝色虚线外框（透明填充），与条体 bar-auto 的虚线描边呼应 */
 .legend-auto {
-  background: repeating-linear-gradient(
-    45deg,
-    var(--el-color-primary) 0 3px,
-    var(--el-color-primary-light-7) 3px 6px
-  );
+  background: transparent;
   border: 1px dashed var(--el-color-primary);
+  box-sizing: border-box;
 }
 
 .legend-diamond {
@@ -1042,18 +1052,10 @@ onBeforeUnmount(() => {
 .legend-summary {
   width: 18px;
   height: 10px;
-  background: var(--app-text-regular);
+  background: var(--app-text-secondary);
   display: inline-block;
   /* 与摘要条同轮廓：长条 + 两端三角下标 */
   clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - 4px) 50%, 4px 50%, 0 100%);
-}
-
-/* 依赖图例：与连线同灰同点距的圆点串 */
-.legend-dep {
-  width: 18px;
-  height: 2px;
-  display: inline-block;
-  background: radial-gradient(circle at 1px 1px, var(--gantt-dep) 0 1px, transparent 1.4px) 0 0 / 4px 2px repeat-x;
 }
 
 .gantt-scroll {
@@ -1419,16 +1421,20 @@ onBeforeUnmount(() => {
   cursor: grab;
 }
 
+/* 未选状态（回退待开始浅灰）：不加描边，避免浅色条被轮廓“框住”（自动计划的蓝虚线框仍保留） */
+.bar-plain {
+  stroke: none;
+}
+
 .bar-body:active {
   cursor: grabbing;
 }
 
-/* 自动计划条体：虚线描边 + 半透明填充，区别于手动条（拖拽机制不变，落库后吸附到实际日期） */
+/* 自动计划条体：仅靠蓝色虚线描边区分手动条，填充与手动条一致（明暗主题下透明度统一） */
 .bar-auto {
   stroke: var(--el-color-primary);
-  stroke-width: 1.5;
+  stroke-width: 1;
   stroke-dasharray: 5 3;
-  fill-opacity: 0.75;
 }
 
 .bar-handle {
@@ -1487,8 +1493,16 @@ onBeforeUnmount(() => {
   cursor: grab;
 }
 
+/* 摘要条：中性灰（secondary 档），比叶子任务条体轻、但保持可辨的深度 */
 .bar-summary {
-  fill: var(--app-text-regular);
+  fill: var(--app-text-secondary);
+}
+
+/* 暗色：条体统一压一档不透明度（.9），弱化浅色块在深背景上的高亮感；亮色不受影响 */
+html.dark .bar-body,
+html.dark .bar-milestone,
+html.dark .bar-summary {
+  opacity: 0.9;
 }
 
 .dep-group {
