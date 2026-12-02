@@ -9,6 +9,7 @@ import {
   toViewFields,
 } from '@/utils/viewConfig'
 import type { CardProperty, TaskVO } from '@/types'
+import { TASK_COL_MAX_WIDTH, TASK_COL_MIN_WIDTH } from '@/utils/gantt'
 
 /** 测试属性模板 */
 const envProp: CardProperty = {
@@ -124,6 +125,33 @@ describe('parseViewConfig', () => {
       sorts: [],
       showWbs: true,
       ganttScale: 'month' as const,
+    }
+    expect(parseViewConfig(toViewFields(config))).toEqual(config)
+  })
+
+  it('解析甘特日期列显隐与任务列宽，非法值回退 undefined', () => {
+    const config = parseViewConfig({ viewType: 'gantt', ganttShowDates: false, ganttColWidth: 260 })
+    expect(config.ganttShowDates).toBe(false)
+    expect(config.ganttColWidth).toBe(260)
+    // 类型不符 / 非正数 / 非数值一律回退 undefined（组件取默认宽）
+    expect(parseViewConfig({ ganttColWidth: 'wide' }).ganttColWidth).toBeUndefined()
+    expect(parseViewConfig({ ganttColWidth: 0 }).ganttColWidth).toBeUndefined()
+    expect(parseViewConfig({ ganttColWidth: -20 }).ganttColWidth).toBeUndefined()
+    expect(parseViewConfig({ ganttShowDates: 'no' }).ganttShowDates).toBeUndefined()
+  })
+
+  it('甘特任务列宽越界时钳制到拖拽区间', () => {
+    expect(parseViewConfig({ ganttColWidth: 10 }).ganttColWidth).toBe(TASK_COL_MIN_WIDTH)
+    expect(parseViewConfig({ ganttColWidth: 9999 }).ganttColWidth).toBe(TASK_COL_MAX_WIDTH)
+  })
+
+  it('甘特日期列与列宽随视图配置持久化互逆（各视图/项目隔离）', () => {
+    const config = {
+      viewType: 'gantt' as const,
+      filters: [],
+      sorts: [],
+      ganttShowDates: false,
+      ganttColWidth: 240,
     }
     expect(parseViewConfig(toViewFields(config))).toEqual(config)
   })

@@ -368,6 +368,20 @@ function handleShowWbsChange(show: boolean) {
   handleUpdateConfig(view.id, { ...view.config, showWbs: show })
 }
 
+/** 甘特图左表日期列显隐：持久化到当前视图配置（各视图/项目互不影响） */
+function handleGanttShowDatesChange(show: boolean) {
+  const view = activeView.value
+  if (!view) return
+  void handleUpdateConfig(view.id, { ...view.config, ganttShowDates: show })
+}
+
+/** 甘特图左表任务列宽：持久化到当前视图配置 */
+function handleGanttColWidthChange(width: number) {
+  const view = activeView.value
+  if (!view) return
+  void handleUpdateConfig(view.id, { ...view.config, ganttColWidth: width })
+}
+
 /** 创建依赖（双端拖拽落点判型 FS/SS/FF/SF；后端拦截自依赖/重复/环，错误由拦截器提示） */
 async function handleDependencyCreate(predecessorId: number, successorId: number, type: DependencyType) {
   await ganttApi.createDependency(projectId(), { predecessorId, successorId, type })
@@ -736,9 +750,13 @@ watch(
       :has-wbs="hasWbs"
       :dependencies="dependencies"
       :gantt-scale="activeView?.config.ganttScale"
+      :gantt-show-dates="activeView?.config.ganttShowDates"
+      :gantt-col-width="activeView?.config.ganttColWidth"
       @open="openDetail"
       @schedule-change="handleScheduleChange"
       @scale-change="handleScaleChange"
+      @show-dates-change="handleGanttShowDatesChange"
+      @col-width-change="handleGanttColWidthChange"
       @dependency-create="handleDependencyCreate"
       @dependency-delete="handleDependencyDelete"
       @milestone-change="handleMilestoneChange"

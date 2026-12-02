@@ -53,6 +53,10 @@ const props = defineProps<{
   /** 依赖列表（FS/SS/FF/SF，父级加载） */
   dependencies: DependencyVO[]
   ganttScale?: GanttScale
+  /** 左表日期列（工期/开始/截止）显隐（视图配置持久化，缺省显示） */
+  ganttShowDates?: boolean
+  /** 左表任务列宽（视图配置持久化，缺省 TASK_COL_DEFAULT_WIDTH） */
+  ganttColWidth?: number
 }>()
 
 const emit = defineEmits<{
@@ -64,6 +68,10 @@ const emit = defineEmits<{
   (e: 'milestoneChange', task: TaskVO, milestone: boolean): void
   (e: 'export'): void
   (e: 'quickAdd'): void
+  /** 日期列显隐变化（父级写回视图配置） */
+  (e: 'showDatesChange', show: boolean): void
+  /** 任务列宽变化（拖拽结束/双击复位时提交，父级写回视图配置） */
+  (e: 'colWidthChange', width: number): void
 }>()
 
 const { t, locale } = useI18n()
@@ -235,26 +243,37 @@ watch(typeMenu, (open) => {
   }
 })
 
-/** 任务列宽：表头分隔条拖拽调整、双击复位；偏好本地记忆 */
-const COL_WIDTH_STORAGE_KEY = 'protask_gantt_task_col_width'
-function initialColWidth(): number {
-  const raw = Number(localStorage.getItem(COL_WIDTH_STORAGE_KEY))
-  if (!Number.isFinite(raw) || raw <= 0) return TASK_COL_DEFAULT_WIDTH
-  return Math.min(TASK_COL_MAX_WIDTH, Math.max(TASK_COL_MIN_WIDTH, raw))
+/** 任务列宽：表头分隔条拖拽调整、双击复位；随视图配置持久化，各视图/项目互不影响 */
+function clampColWidth(width: number | undefined): number {
+  if (width == null || !Number.isFinite(width)) return TASK_COL_DEFAULT_WIDTH
+  return Math.min(TASK_COL_MAX_WIDTH, Math.max(TASK_COL_MIN_WIDTH, width))
 }
-const taskColWidth = ref(initialColWidth())
+const taskColWidth = ref(clampColWidth(props.ganttColWidth))
+watch(
+  () => props.ganttColWidth,
+  (w) => {
+    taskColWidth.value = clampColWidth(w)
+  },
+)
 const colResizing = ref(false)
-/** 工期/开始/截止列模块整体显隐（工具栏「工期」按钮，偏好本地记忆） */
-const DATES_STORAGE_KEY = 'protask_gantt_show_date_cols'
-const showDateCols = ref(localStorage.getItem(DATES_STORAGE_KEY) !== '0')
-watch(showDateCols, (v) => localStorage.setItem(DATES_STORAGE_KEY, v ? '1' : '0'))
+/** 工期/开始/截止列模块整体显隐（工具栏「工期」按钮，随视图配置持久化） */
+const showDateCols = ref(props.ganttShowDates !== false)
+watch(
+  () => props.ganttShowDates,
+  (v) => {
+    showDateCols.value = v !== false
+  },
+)
+function toggleDateCols() {
+  showDateCols.value = !showDateCols.value
+  emit('showDatesChange', showDateCols.value)
+}
 /** 左表总宽 = 固定列 + 任务列（拖拽只改变任务列；日期模块隐藏时整体扣减） */
 const leftWidth = computed(
   () => LEFT_FIXED_WIDTH + taskColWidth.value - (showDateCols.value ? 0 : DATE_MODULE_WIDTH),
 )
 /** 任务列右边界（分隔条/列参考线定位，相对左表） */
 const colBoundaryX = computed(() => TASK_COL_BOUNDARY_OFFSET + taskColWidth.value)
-watch(taskColWidth, (w) => localStorage.setItem(COL_WIDTH_STORAGE_KEY, String(w)))
 
 let colResizeStart: { x: number; width: number } | null = null
 function beginColResize(e: MouseEvent) {
@@ -275,9 +294,12 @@ function onColResizeEnd() {
   colResizing.value = false
   window.removeEventListener('mousemove', onColResizeMove)
   window.removeEventListener('mouseup', onColResizeEnd)
+  // 拖拽过程只改本地宽，松手才提交，避免拖动中频繁写视图配置
+  if (taskColWidth.value !== clampColWidth(props.ganttColWidth)) emit('colWidthChange', taskColWidth.value)
 }
 function resetColWidth() {
   taskColWidth.value = TASK_COL_DEFAULT_WIDTH
+  if (TASK_COL_DEFAULT_WIDTH !== clampColWidth(props.ganttColWidth)) emit('colWidthChange', TASK_COL_DEFAULT_WIDTH)
 }
 
 /** 监听可视区尺寸变化（窗口缩放/侧栏折叠/滚动条出现/列宽拖拽），重新铺满网格 */
@@ -608,7 +630,7 @@ onBeforeUnmount(() => {
             :icon="Calendar"
             :type="showDateCols ? 'primary' : 'default'"
             :title="t('gantt.datesToggleHint')"
-            @click="showDateCols = !showDateCols"
+            @click="toggleDateCols"
           >
             {{ t('gantt.datesToggle') }}
           </el-button>

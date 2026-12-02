@@ -1,4 +1,5 @@
 import type { CardProperty, GanttScale, TaskVO, ViewConfig, ViewFilter, ViewSort, ViewType } from '@/types'
+import { TASK_COL_MAX_WIDTH, TASK_COL_MIN_WIDTH } from '@/utils/gantt'
 
 /** 默认视图配置（表格视图、无筛选、无排序） */
 export const DEFAULT_VIEW_CONFIG: ViewConfig = { viewType: 'table', filters: [], sorts: [] }
@@ -6,6 +7,16 @@ export const DEFAULT_VIEW_CONFIG: ViewConfig = { viewType: 'table', filters: [],
 const VALID_VIEW_TYPES: ViewType[] = ['table', 'board', 'gallery', 'calendar', 'gantt']
 
 const VALID_GANTT_SCALES: GanttScale[] = ['day', 'week', 'month']
+
+/**
+ * 解析甘特左表任务列宽：非正数/非数值回退 undefined（取默认宽），越界值钳制到拖拽区间。
+ */
+function parseColWidth(value: unknown): number | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined
+  const num = Number(value)
+  if (!Number.isFinite(num) || num <= 0) return undefined
+  return Math.min(TASK_COL_MAX_WIDTH, Math.max(TASK_COL_MIN_WIDTH, num))
+}
 
 /**
  * 从 view 块的 fields 解析视图配置（容错处理，非法值回退默认）。
@@ -26,6 +37,8 @@ export function parseViewConfig(fields?: Record<string, unknown>): ViewConfig {
     ganttScale: VALID_GANTT_SCALES.includes(fields?.ganttScale as GanttScale)
       ? (fields?.ganttScale as GanttScale)
       : undefined,
+    ganttShowDates: typeof fields?.ganttShowDates === 'boolean' ? (fields.ganttShowDates as boolean) : undefined,
+    ganttColWidth: parseColWidth(fields?.ganttColWidth),
   }
   config.filters = config.filters.filter(
     (f) => f && typeof f.field === 'string' && Array.isArray(f.values),
@@ -49,6 +62,8 @@ export function toViewFields(config: ViewConfig): Record<string, unknown> {
     cardPropertyIds: config.cardPropertyIds,
     showWbs: config.showWbs,
     ganttScale: config.ganttScale,
+    ganttShowDates: config.ganttShowDates,
+    ganttColWidth: config.ganttColWidth,
   }
 }
 

@@ -622,6 +622,10 @@ export interface ViewConfig {
   showWbs?: boolean
   /** 甘特图时间缩放粒度（缺省 week） */
   ganttScale?: GanttScale
+  /** 甘特图左表日期列（工期/开始/截止）是否显示（缺省显示） */
+  ganttShowDates?: boolean
+  /** 甘特图左表任务列宽（像素，缺省 TASK_COL_DEFAULT_WIDTH） */
+  ganttColWidth?: number
 }
 
 /** 视图 Tab 的展示结构（view 块 + 解析后的配置） */

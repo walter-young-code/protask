@@ -49,6 +49,15 @@ const displayProperties = computed(() =>
   props.cardProperties.filter((p) => p.id !== WBS_PROPERTY_ID),
 )
 
+/** 父级任务 id 集合：被其他任务引为父节点的任务在标题上加粗（与甘特图摘要任务一致） */
+const parentIds = computed(() => {
+  const ids = new Set<number>()
+  for (const task of props.tasks) {
+    if (task.parentTaskId != null) ids.add(task.parentTaskId)
+  }
+  return ids
+})
+
 /** 同级兄弟序列（按输入树序），用于上移/下移边界禁用 */
 function siblingsOf(task: TaskVO): TaskVO[] {
   const parentId = task.parentTaskId ?? null
@@ -75,7 +84,7 @@ function canMove(task: TaskVO, direction: TaskMoveDirection): boolean {
     >
       <el-table-column prop="title" :label="t('task.columns.title')" min-width="220">
         <template #default="{ row }">
-          <span class="task-title">
+          <span class="task-title" :class="{ 'is-parent': parentIds.has((row as TaskVO).id) }">
             <span v-if="(row as TaskVO).icon" class="task-title-icon">{{ (row as TaskVO).icon }}</span>
             <span class="task-title-text" :title="row.title">{{ row.title }}</span>
           </span>
@@ -268,6 +277,11 @@ function canMove(task: TaskVO, direction: TaskMoveDirection): boolean {
   gap: 4px;
   flex: 1;
   min-width: 0;
+}
+
+/* 父级任务（含子任务）标题加粗，与甘特图摘要任务形成一致的层级节奏 */
+.task-title.is-parent {
+  font-weight: 600;
 }
 
 .task-title-text {
