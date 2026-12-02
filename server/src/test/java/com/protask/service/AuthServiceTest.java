@@ -1,6 +1,7 @@
 package com.protask.service;
 
 import com.protask.common.BusinessException;
+import com.protask.config.DisabledUserInterceptor;
 import com.protask.dto.ChangePasswordRequest;
 import com.protask.dto.RegisterRequest;
 import com.protask.entity.InviteToken;
@@ -45,13 +46,16 @@ class AuthServiceTest {
     @Mock
     private InviteTokenMapper inviteTokenMapper;
 
+    @Mock
+    private DisabledUserInterceptor disabledUserInterceptor;
+
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userMapper, inviteTokenMapper, passwordEncoder);
+        authService = new AuthService(userMapper, inviteTokenMapper, passwordEncoder, disabledUserInterceptor);
     }
 
     private User userWithPassword(String rawPassword) {

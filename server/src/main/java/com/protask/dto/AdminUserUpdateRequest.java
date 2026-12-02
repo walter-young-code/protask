@@ -1,5 +1,6 @@
 package com.protask.dto;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -18,6 +19,7 @@ public class AdminUserUpdateRequest {
     @Size(max = 50, message = "{validation.lastName.size}")
     private String lastName;
 
+    @Email(message = "{validation.email.invalid}")
     @Size(max = 100, message = "{validation.email.size}")
     private String email;
 

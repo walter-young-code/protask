@@ -35,6 +35,12 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!-- 邮件发送（密码重置链接；protask.mail.enabled=false 时仅打印日志） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+
         <!-- Sa-Token 认证 + JWT -->
         <dependency>
             <groupId>cn.dev33</groupId>

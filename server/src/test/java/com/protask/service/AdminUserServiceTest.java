@@ -1,6 +1,7 @@
 package com.protask.service;
 
 import com.protask.common.BusinessException;
+import com.protask.config.DisabledUserInterceptor;
 import com.protask.dto.AdminUserCreateRequest;
 import com.protask.dto.AdminUserQuery;
 import com.protask.dto.AdminUserUpdateRequest;
@@ -65,12 +66,15 @@ class AdminUserServiceTest {
     @Mock
     private NotificationMapper notificationMapper;
 
+    @Mock
+    private DisabledUserInterceptor disabledUserInterceptor;
+
     private AdminUserService adminUserService;
 
     @BeforeEach
     void setUp() {
         adminUserService = new AdminUserService(userMapper, teamMapper, projectMapper, projectMemberMapper,
-                passwordEncoder, permissionService, notificationMapper);
+                passwordEncoder, permissionService, notificationMapper, disabledUserInterceptor);
         // lenient：非管理员拒绝测试不会使用该 stub
         lenient().when(permissionService.isSystemAdmin(ADMIN_ID)).thenReturn(true);
     }

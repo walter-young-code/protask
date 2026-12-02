@@ -35,6 +35,10 @@ public class AuthRateLimitInterceptor implements HandlerInterceptor {
     @Value("${protask.auth.rate-limit.register:5}")
     private int registerLimit;
 
+    /** 忘记密码申请接口单 IP 每分钟最大次数 */
+    @Value("${protask.auth.rate-limit.password-reset:3}")
+    private int passwordResetLimit;
+
     /** 是否信任反向代理追加的 X-Forwarded-For（仅当请求必经可信代理时开启） */
     @Value("${protask.auth.rate-limit.trust-proxy:false}")
     private boolean trustProxy;
@@ -48,15 +52,22 @@ public class AuthRateLimitInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         String path = request.getRequestURI();
+        String bucket;
         int limit;
         if (path.endsWith("/api/v1/auth/login")) {
+            bucket = "login";
             limit = loginLimit;
         } else if (path.endsWith("/api/v1/auth/register")) {
+            bucket = "register";
             limit = registerLimit;
+        } else if (path.endsWith("/api/v1/auth/password-reset/request")) {
+            bucket = "password-reset";
+            limit = passwordResetLimit;
         } else {
             return true;
         }
-        if (allow(clientIp(request), limit)) {
+        // 按接口分组计数：登录/注册/忘记密码各自独立额度，避免互相耗尽
+        if (allow(bucket + "|" + clientIp(request), limit)) {
             return true;
         }
         throw new BusinessException(ResultCode.TOO_MANY_REQUESTS, "auth.rateLimited");

@@ -33,6 +33,9 @@ public class UserVO {
 
     private String role;
 
+    /** 是否需要强制修改密码（导入账号、管理员重置密码后为 true） */
+    private Boolean mustChangePassword;
+
     /** 拼接姓名：两侧去空格，仅有一项时直接返回该项，均未填写返回 null */
     public static String fullNameOf(String firstName, String lastName) {
         boolean hasFirst = StringUtils.hasText(firstName);

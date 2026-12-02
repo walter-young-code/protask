@@ -6,6 +6,7 @@ import com.protask.common.BusinessException;
 import com.protask.common.PasswordStrengthValidator;
 import com.protask.common.ResultCode;
 import com.protask.common.SqlUtil;
+import com.protask.config.DisabledUserInterceptor;
 import com.protask.dto.AdminUserCreateRequest;
 import com.protask.dto.AdminUserQuery;
 import com.protask.dto.AdminUserUpdateRequest;
@@ -55,6 +56,7 @@ public class AdminUserService {
     private final PasswordEncoder passwordEncoder;
     private final PermissionService permissionService;
     private final NotificationMapper notificationMapper;
+    private final DisabledUserInterceptor disabledUserInterceptor;
 
     /**
      * 分页查询用户（关键字模糊匹配用户名/昵称/邮箱，可按状态过滤）。
@@ -103,16 +105,19 @@ public class AdminUserService {
             throw new BusinessException(ResultCode.BAD_REQUEST, "admin.statusInvalid");
         }
         PasswordStrengthValidator.validate(request.getPassword());
+        ensureEmailAvailable(request.getEmail(), null);
         User user = new User();
         user.setUsername(request.getUsername());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setNickname(StringUtils.hasText(request.getNickname()) ? request.getNickname() : request.getUsername());
         user.setFirstName(request.getFirstName());
         user.setLastName(request.getLastName());
-        user.setEmail(request.getEmail());
+        user.setEmail(StringUtils.hasText(request.getEmail()) ? request.getEmail().trim() : null);
         user.setRole(role);
         user.setStatus(status);
         user.setTeamId(resolveTeamId(request.getTeamId()));
+        // 后台新建的账号使用管理员设定的密码，不强制首次改密
+        user.setMustChangePassword(false);
         userMapper.insert(user);
         return toVO(user, teamNameMap());
     }
@@ -160,7 +165,9 @@ public class AdminUserService {
             user.setLastName(request.getLastName());
         }
         if (request.getEmail() != null) {
-            user.setEmail(request.getEmail());
+            // 邮箱作为密码重置凭据，未注销用户内必须唯一（修改时排除自身）
+            ensureEmailAvailable(request.getEmail(), id);
+            user.setEmail(StringUtils.hasText(request.getEmail()) ? request.getEmail().trim() : null);
         }
         if (request.getTeamId() != null) {
             user.setTeamId(resolveTeamId(request.getTeamId()));
@@ -180,7 +187,28 @@ public class AdminUserService {
         // 递增密码版本号：被重置用户的旧 token 立即失效
         user.setPasswordVersion(user.getPasswordVersion() != null
                 ? user.getPasswordVersion() + 1 : 1);
+        // 管理员重置密码后，用户下次登录必须自行修改
+        user.setMustChangePassword(true);
         userMapper.updateById(user);
+        // 立即清空会话状态缓存，使旧 token 失效与新密码版本号立即生效
+        disabledUserInterceptor.evict(id);
+    }
+
+    /** 邮箱唯一性：未注销用户内不可重复（email 为空时不校验） */
+    private void ensureEmailAvailable(String email, Long excludeUserId) {
+        if (!StringUtils.hasText(email)) {
+            return;
+        }
+        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<User>()
+                .eq(User::getEmail, email.trim())
+                .isNull(User::getDeletedAt);
+        if (excludeUserId != null) {
+            wrapper.ne(User::getId, excludeUserId);
+        }
+        Long count = userMapper.selectCount(wrapper);
+        if (count != null && count > 0) {
+            throw new BusinessException(ResultCode.CONFLICT, "admin.emailExists");
+        }
     }
 
     /**

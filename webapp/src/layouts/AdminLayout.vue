@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Box, Coin, Files, Moon, OfficeBuilding, Setting, Sunny, User } from '@element-plus/icons-vue'
+import { ArrowLeft, Box, Coin, Files, Message, Moon, OfficeBuilding, Setting, Sunny, User } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { appMessage } from '@/utils/appMessage'
@@ -104,6 +104,10 @@ function handleUserMenuCommand(command: string) {
           <el-menu-item index="admin-settings">
             <el-icon><Setting /></el-icon>
             <span>{{ t('siteSettings.title') }}</span>
+          </el-menu-item>
+          <el-menu-item index="admin-mail">
+            <el-icon><Message /></el-icon>
+            <span>{{ t('mailSettings.title') }}</span>
           </el-menu-item>
         </el-menu>
       </el-aside>

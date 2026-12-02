@@ -6,10 +6,14 @@ import com.protask.dto.ChangePasswordRequest;
 import com.protask.dto.InviteVO;
 import com.protask.dto.LoginRequest;
 import com.protask.dto.LoginResponse;
+import com.protask.dto.PasswordResetConfirmRequest;
+import com.protask.dto.PasswordResetRequest;
+import com.protask.dto.PasswordResetTokenVO;
 import com.protask.dto.RegisterRequest;
 import com.protask.dto.UserVO;
 import com.protask.entity.InviteToken;
 import com.protask.service.AuthService;
+import com.protask.service.PasswordResetService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordResetService passwordResetService;
 
     /** 用户注册 */
     @PostMapping("/register")
@@ -71,6 +76,29 @@ public class AuthController {
     @PostMapping("/change-password")
     public Result<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         authService.changePassword(StpUtil.getLoginIdAsLong(), request);
+        return Result.ok();
+    }
+
+    /**
+     * 申请密码重置链接（公开）：account 为用户名或邮箱。
+     * 无论账号是否存在均返回成功，防止账号枚举；链接通过邮箱发送，24 小时有效且只能使用一次。
+     */
+    @PostMapping("/password-reset/request")
+    public Result<Void> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request) {
+        passwordResetService.requestReset(request.getAccount());
+        return Result.ok();
+    }
+
+    /** 校验密码重置链接状态（公开） */
+    @GetMapping("/password-reset/validate")
+    public Result<PasswordResetTokenVO> validatePasswordReset(@RequestParam String token) {
+        return Result.ok(passwordResetService.validate(token));
+    }
+
+    /** 凭重置链接设置新密码（公开，一次性凭证） */
+    @PostMapping("/password-reset/confirm")
+    public Result<Void> confirmPasswordReset(@Valid @RequestBody PasswordResetConfirmRequest request) {
+        passwordResetService.confirmReset(request.getToken(), request.getNewPassword());
         return Result.ok();
     }
 }

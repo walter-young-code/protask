@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Key, Plus, Search } from '@element-plus/icons-vue'
+import { Key, Plus, Search, Upload } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { appMessage } from '@/utils/appMessage'
 import {
   createAdminUser,
   deleteAdminUser,
+  getDefaultPasswordState,
   listAdminUsers,
   listAllTeams,
   resetAdminUserPassword,
+  setDefaultPassword,
   updateAdminUser,
 } from '@/api/admin'
 import * as userApi from '@/api/user'
@@ -17,6 +19,7 @@ import { useUserStore } from '@/stores/user'
 import type { AdminUserVO, TeamVO, UserVO } from '@/types'
 import { passwordStrengthValidator } from '@/utils/passwordStrength'
 import PasswordStrengthBar from '@/components/PasswordStrengthBar.vue'
+import AdminUserImportDialog from '@/components/AdminUserImportDialog.vue'
 
 const { t } = useI18n()
 const userStore = useUserStore()
@@ -275,15 +278,76 @@ onMounted(() => {
   loadUsers()
   loadAllTeams()
 })
+
+/** 账号导入弹窗（仅创建普通用户，管理员请在新建用户中创建） */
+const importVisible = ref(false)
+
+/** 默认密码设置弹窗：只显示是否已设置，不回显密码 */
+const defaultPasswordVisible = ref(false)
+const defaultPasswordConfigured = ref(false)
+const dpFormRef = ref<FormInstance>()
+const dpForm = reactive({ password: '', confirmPassword: '' })
+const dpSaving = ref(false)
+const dpRules = computed<FormRules>(() => ({
+  password: [
+    { required: true, message: t('validation.passwordRequired'), trigger: 'blur' },
+    { min: 8, max: 50, message: t('validation.passwordLength'), trigger: 'blur' },
+    {
+      validator: (rule: unknown, value: string, callback: (err?: Error) => void) =>
+        passwordStrengthValidator(rule, value, callback, t('validation.passwordStrengthHint')),
+      trigger: 'blur',
+    },
+  ],
+  confirmPassword: [
+    {
+      validator: (_rule, value: string, callback) => {
+        if (!value) {
+          callback(new Error(t('validation.confirmPasswordRequired')))
+        } else if (value !== dpForm.password) {
+          callback(new Error(t('admin.passwordMismatch')))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur',
+    },
+  ],
+}))
+
+async function openDefaultPassword() {
+  dpForm.password = ''
+  dpForm.confirmPassword = ''
+  defaultPasswordVisible.value = true
+  const state = await getDefaultPasswordState()
+  defaultPasswordConfigured.value = state.configured
+}
+
+async function handleSaveDefaultPassword() {
+  const valid = await dpFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  dpSaving.value = true
+  try {
+    await setDefaultPassword(dpForm.password)
+    defaultPasswordConfigured.value = true
+    appMessage.success(t('admin.defaultPasswordSaved'))
+    defaultPasswordVisible.value = false
+  } finally {
+    dpSaving.value = false
+  }
+}
 </script>
 
 <template>
   <div class="page-container">
     <div class="page-header">
       <h2>{{ t('admin.title') }}</h2>
-      <el-button type="primary" :icon="Plus" @click="openCreate">
-        {{ t('admin.createUser') }}
-      </el-button>
+      <div class="header-actions">
+        <el-button :icon="Key" @click="openDefaultPassword">{{ t('admin.defaultPassword') }}</el-button>
+        <el-button :icon="Upload" @click="importVisible = true">{{ t('admin.importAccount') }}</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">
+          {{ t('admin.createUser') }}
+        </el-button>
+      </div>
     </div>
 
     <el-card shadow="never" class="admin-card">
@@ -340,6 +404,14 @@ onMounted(() => {
               :disabled="isSelf(row as AdminUserVO)"
               @change="(value: number | string | boolean) => handleStatusChange(row as AdminUserVO, value)"
             />
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('admin.mustChangePassword')" width="110">
+          <template #default="{ row }">
+            <el-tag v-if="(row as AdminUserVO).mustChangePassword" type="warning" size="small">
+              {{ t('admin.needChangePassword') }}
+            </el-tag>
+            <span v-else class="text-muted">—</span>
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" :label="t('admin.createdAt')" width="170" />
@@ -535,12 +607,51 @@ onMounted(() => {
         <el-button type="danger" @click="handleDelete">{{ t('admin.deleteUser') }}</el-button>
       </template>
     </el-dialog>
+    <!-- 默认密码设置弹窗：供导入账号使用，只显示是否已设置 -->
+    <el-dialog
+      v-model="defaultPasswordVisible"
+      :title="t('admin.defaultPassword')"
+      width="440px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        :type="defaultPasswordConfigured ? 'success' : 'warning'"
+        :closable="false"
+        :title="defaultPasswordConfigured ? t('admin.defaultPasswordSet') : t('admin.defaultPasswordUnset')"
+        class="reset-tip"
+      />
+      <el-form ref="dpFormRef" :model="dpForm" :rules="dpRules" label-width="90px" @submit.prevent>
+        <el-form-item :label="t('admin.defaultPassword')" prop="password">
+          <el-input v-model="dpForm.password" type="password" show-password maxlength="50" />
+          <PasswordStrengthBar :password="dpForm.password" />
+        </el-form-item>
+        <el-form-item :label="t('admin.confirmPassword')" prop="confirmPassword">
+          <el-input v-model="dpForm.confirmPassword" type="password" show-password maxlength="50" />
+        </el-form-item>
+      </el-form>
+      <div class="takeover-tip">{{ t('admin.defaultPasswordTip') }}</div>
+      <template #footer>
+        <el-button @click="defaultPasswordVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="dpSaving" @click="handleSaveDefaultPassword">
+          {{ t('common.save') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 账号导入弹窗：仅创建普通用户 -->
+    <AdminUserImportDialog v-model="importVisible" @imported="loadUsers" />
   </div>
 </template>
 
 <style scoped>
 .admin-card {
   border-radius: 8px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .toolbar {

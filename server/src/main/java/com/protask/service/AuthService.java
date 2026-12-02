@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.protask.common.BusinessException;
 import com.protask.common.PasswordStrengthValidator;
 import com.protask.common.ResultCode;
+import com.protask.config.DisabledUserInterceptor;
 import com.protask.dto.ChangePasswordRequest;
 import com.protask.dto.InviteVO;
 import com.protask.dto.LoginRequest;
@@ -38,6 +39,7 @@ public class AuthService {
     private final UserMapper userMapper;
     private final InviteTokenMapper inviteTokenMapper;
     private final PasswordEncoder passwordEncoder;
+    private final DisabledUserInterceptor disabledUserInterceptor;
 
     /** 邀请链接有效期（天） */
     private static final int INVITE_VALID_DAYS = 7;
@@ -188,7 +190,11 @@ public class AuthService {
         PasswordStrengthValidator.validate(request.getNewPassword());
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setPasswordVersion(passwordVersion(user) + 1);
+        // 完成改密后清除强制改密标记
+        user.setMustChangePassword(false);
         userMapper.updateById(user);
+        // 立即清空会话状态缓存，避免新 token 在缓存 TTL 内被旧密码版本号误判
+        disabledUserInterceptor.evict(userId);
     }
 
     /** 密码版本号（历史数据为 null 时按 0 处理） */

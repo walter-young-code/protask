@@ -17,6 +17,24 @@ const router = createRouter({
       meta: { public: true },
     },
     {
+      path: '/forgot-password',
+      name: 'forgot-password',
+      component: () => import('@/views/ForgotPasswordView.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/reset-password',
+      name: 'reset-password',
+      component: () => import('@/views/ResetPasswordView.vue'),
+      meta: { public: true },
+    },
+    {
+      // 强制改密：独立页面（不套主布局），未完成改密前不能进入其他页面
+      path: '/force-password',
+      name: 'force-password',
+      component: () => import('@/views/ForceChangePasswordView.vue'),
+    },
+    {
       path: '/share/:shareId',
       name: 'share-redirect',
       component: () => import('@/views/ShareRedirectView.vue'),
@@ -80,6 +98,12 @@ const router = createRouter({
           component: () => import('@/views/AdminSettingsView.vue'),
           meta: { requiresAdmin: true },
         },
+        {
+          path: 'mail',
+          name: 'admin-mail',
+          component: () => import('@/views/AdminMailView.vue'),
+          meta: { requiresAdmin: true },
+        },
       ],
     },
     {
@@ -97,6 +121,24 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.public && token && (to.name === 'login' || to.name === 'register')) {
     return { name: 'dashboard' }
+  }
+  // 已登录用户：强制改密期间只能停留在改密页（导入账号/管理员重置密码后）
+  if (token && !to.meta.public) {
+    const userStore = useUserStore()
+    if (!userStore.user) {
+      try {
+        await userStore.fetchMe()
+      } catch {
+        /* 忽略，未登录/会话过期由请求拦截器处理 */
+      }
+    }
+    const mustChange = userStore.user?.mustChangePassword === true
+    if (mustChange && to.name !== 'force-password') {
+      return { name: 'force-password' }
+    }
+    if (!mustChange && to.name === 'force-password') {
+      return { name: 'dashboard' }
+    }
   }
   if (to.meta.requiresAdmin && token) {
     const userStore = useUserStore()

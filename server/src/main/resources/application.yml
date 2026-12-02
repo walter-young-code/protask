@@ -34,6 +34,9 @@ spring:
 protask:
   # 统一时区：JVM 默认时区来源，所有时间戳按此时区产生与存储（跨时区一致性要求固定为 UTC）
   timezone: UTC
+  # 站点对外访问地址（邮件内重置链接兜底，优先级：后台邮件设置 > 此配置 > 请求 Origin）
+  web-base-url: ${PROTASK_WEB_BASE_URL:}
+  # 邮件 SMTP 参数在管理后台「邮件设置」中配置（存 mail_setting 表），环境变量不再参与
   # 首次启动初始化管理员账号的密码；留空则随机生成并仅在首次启动日志中打印一次
   admin:
     initial-password: ${PROTASK_ADMIN_PASSWORD:}
@@ -78,6 +81,8 @@ protask:
     rate-limit:
       login: 10
       register: 5
+      # 忘记密码申请接口单 IP 每分钟最大次数
+      password-reset: 3
       # 是否信任反向代理追加的 X-Forwarded-For：nginx 部署时开启，直连部署保持 false 防伪造绕过
       trust-proxy: ${PROTASK_RATE_LIMIT_TRUST_PROXY:false}
 

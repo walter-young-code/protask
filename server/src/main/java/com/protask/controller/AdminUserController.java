@@ -4,14 +4,23 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.protask.common.Result;
 import com.protask.dto.AdminUserCreateRequest;
 import com.protask.dto.AdminUserDeleteRequest;
+import com.protask.dto.AdminUserImportResultVO;
 import com.protask.dto.AdminUserQuery;
 import com.protask.dto.AdminUserUpdateRequest;
 import com.protask.dto.AdminUserVO;
+import com.protask.dto.DefaultPasswordRequest;
+import com.protask.dto.DefaultPasswordVO;
 import com.protask.dto.PageResult;
 import com.protask.dto.ResetPasswordRequest;
+import com.protask.service.AdminUserImportService;
 import com.protask.service.AdminUserService;
+import com.protask.service.DefaultPasswordService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,7 +28,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * 管理后台用户接口（仅系统管理员可访问）。
@@ -30,6 +43,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminUserController {
 
     private final AdminUserService adminUserService;
+    private final AdminUserImportService adminUserImportService;
+    private final DefaultPasswordService defaultPasswordService;
+
+    private static final MediaType XLSX = MediaType.parseMediaType(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
     /** 分页查询用户（关键字 + 状态过滤） */
     @GetMapping
@@ -63,5 +81,36 @@ public class AdminUserController {
         adminUserService.deleteUser(StpUtil.getLoginIdAsLong(), id,
                 request != null ? request.getTakeoverUserId() : null);
         return Result.ok();
+    }
+
+    /** 默认密码是否已配置（供账号导入使用，不回显密码） */
+    @GetMapping("/default-password")
+    public Result<DefaultPasswordVO> getDefaultPassword() {
+        return Result.ok(defaultPasswordService.getState(StpUtil.getLoginIdAsLong()));
+    }
+
+    /** 设置默认密码（导入账号时未填初始密码则使用该密码） */
+    @PutMapping("/default-password")
+    public Result<DefaultPasswordVO> setDefaultPassword(@Valid @RequestBody DefaultPasswordRequest request) {
+        return Result.ok(defaultPasswordService.setDefaultPassword(
+                StpUtil.getLoginIdAsLong(), request.getPassword()));
+    }
+
+    /** 下载账号导入模板（.xlsx） */
+    @GetMapping("/import-template")
+    public ResponseEntity<byte[]> importTemplate() {
+        byte[] xlsx = adminUserImportService.importTemplate(StpUtil.getLoginIdAsLong());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("account-import-template.xlsx", StandardCharsets.UTF_8)
+                        .build().toString())
+                .contentType(XLSX)
+                .body(xlsx);
+    }
+
+    /** 批量导入账号：仅创建普通用户，任一行错误则整体不导入 */
+    @PostMapping("/import")
+    public Result<AdminUserImportResultVO> importUsers(@RequestParam("file") MultipartFile file) {
+        return Result.ok(adminUserImportService.importUsers(StpUtil.getLoginIdAsLong(), file));
     }
 }

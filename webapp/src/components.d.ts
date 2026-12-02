@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AdminUserImportDialog: typeof import('./components/AdminUserImportDialog.vue')['default']
     AppMessageHost: typeof import('./components/AppMessageHost.vue')['default']
     CalendarSubscribeDialog: typeof import('./components/CalendarSubscribeDialog.vue')['default']
     CalendarView: typeof import('./components/views/CalendarView.vue')['default']
@@ -26,6 +27,7 @@ declare module 'vue' {
     ElContainer: typeof import('element-plus/es')['ElContainer']
     ElDatePicker: typeof import('element-plus/es')['ElDatePicker']
     ElDialog: typeof import('element-plus/es')['ElDialog']
+    ElDivider: typeof import('element-plus/es')['ElDivider']
     ElDropdown: typeof import('element-plus/es')['ElDropdown']
     ElDropdownItem: typeof import('element-plus/es')['ElDropdownItem']
     ElDropdownMenu: typeof import('element-plus/es')['ElDropdownMenu']

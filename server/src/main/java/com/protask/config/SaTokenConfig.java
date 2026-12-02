@@ -42,9 +42,10 @@ public class SaTokenConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        // 登录/注册接口按 IP 限流，防御暴力破解与批量注册（先于登录拦截执行）
+        // 登录/注册/忘记密码申请接口按 IP 限流，防御暴力破解与邮件轰炸（先于登录拦截执行）
         registry.addInterceptor(authRateLimitInterceptor)
-                .addPathPatterns("/api/v1/auth/login", "/api/v1/auth/register");
+                .addPathPatterns("/api/v1/auth/login", "/api/v1/auth/register",
+                        "/api/v1/auth/password-reset/request");
         // 所有 /api/** 接口默认需要登录，登录/注册、站点公开设置与上传的静态图片放行
         registry.addInterceptor(new SaInterceptor(handle -> StpUtil.checkLogin()))
                 .addPathPatterns("/api/**")
@@ -53,6 +54,10 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/v1/auth/register",
                         // 注册页校验邀请链接有效性不需要登录
                         "/api/v1/auth/invites/validate",
+                        // 忘记密码：申请/校验/提交重置链接均无需登录
+                        "/api/v1/auth/password-reset/request",
+                        "/api/v1/auth/password-reset/validate",
+                        "/api/v1/auth/password-reset/confirm",
                         // 站点公开设置：登录页/顶栏品牌展示不需要登录
                         "/api/v1/site/settings",
                         // 日历订阅：Outlook 等客户端无法携带登录凭证，凭 URL 内嵌的订阅 token 匿名拉取

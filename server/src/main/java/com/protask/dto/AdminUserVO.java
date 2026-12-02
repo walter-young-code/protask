@@ -42,6 +42,9 @@ public class AdminUserVO {
     /** 状态: 1 启用, 0 禁用 */
     private Integer status;
 
+    /** 是否需要强制修改密码 */
+    private Boolean mustChangePassword;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

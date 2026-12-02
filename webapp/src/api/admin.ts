@@ -1,9 +1,13 @@
-import { del, get, post, put } from './request'
+import { del, get, getBlob, post, put } from './request'
 import type {
   AdminUserCreateRequest,
+  AdminUserImportResultVO,
   AdminUserQuery,
   AdminUserUpdateRequest,
   AdminUserVO,
+  DefaultPasswordVO,
+  MailSettingRequest,
+  MailSettingVO,
   PageResult,
   ProjectCleanupVO,
   ProjectTemplateUpdateRequest,
@@ -35,6 +39,24 @@ export const resetAdminUserPassword = (id: number, data: ResetPasswordRequest) =
 /** 注销用户（不可逆）：可指定项目接管人，历史数据保留 */
 export const deleteAdminUser = (id: number, data?: { takeoverUserId?: number }) =>
   del<void>(`/v1/admin/users/${id}`, data ?? {})
+
+/** 默认密码是否已配置（供账号导入使用） */
+export const getDefaultPasswordState = () =>
+  get<DefaultPasswordVO>('/v1/admin/users/default-password')
+
+/** 设置默认密码（导入账号时未填初始密码则使用该密码） */
+export const setDefaultPassword = (password: string) =>
+  put<DefaultPasswordVO>('/v1/admin/users/default-password', { password })
+
+/** 下载账号导入模板（.xlsx，鉴权走请求头） */
+export const downloadUserImportTemplate = () => getBlob('/v1/admin/users/import-template')
+
+/** 批量导入账号：仅创建普通用户，errors 非空表示校验失败、未写入任何账号 */
+export const importAdminUsers = (file: File) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  return post<AdminUserImportResultVO>('/v1/admin/users/import', formData)
+}
 
 /** 分页查询团队（名称模糊匹配 + 成员数，仅系统管理员） */
 export const listAdminTeams = (params: { keyword?: string; page?: number; size?: number }) =>
@@ -84,6 +106,17 @@ export const cleanupDeletedProjects = (before: string) =>
 
 /** 存储用量与孤儿图片统计（仅系统管理员） */
 export const getStorageStats = () => get<StorageStatsVO>('/v1/admin/storage')
+
+/** 读取邮件配置（仅系统管理员，不含密码） */
+export const getMailSettings = () => get<MailSettingVO>('/v1/admin/mail-settings')
+
+/** 保存邮件配置（密码留空表示不修改） */
+export const updateMailSettings = (data: MailSettingRequest) =>
+  put<MailSettingVO>('/v1/admin/mail-settings', data)
+
+/** 使用已保存的配置发送测试邮件 */
+export const testMailSetting = (to: string) =>
+  post<void>('/v1/admin/mail-settings/test', { to })
 
 /** 清理无引用且超过保留期的孤儿图片（仅系统管理员） */
 export const cleanupOrphanImages = () => del<StorageCleanupVO>('/v1/admin/storage/orphans')

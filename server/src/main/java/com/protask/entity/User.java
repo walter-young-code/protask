@@ -54,6 +54,9 @@ public class User {
     /** 密码版本号: 修改/重置密码时 +1，用于使已签发的旧 token 失效 */
     private Integer passwordVersion;
 
+    /** 强制改密标记: true=下次登录必须修改密码（导入/管理员重置密码后置位） */
+    private Boolean mustChangePassword;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

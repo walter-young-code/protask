@@ -51,6 +51,8 @@ services:
       PROTASK_OSS_PRIVATE_PREFIX: ${PROTASK_OSS_PRIVATE_PREFIX:-attachments/}
       # 孤儿图片检测与清理：默认关闭（判定需全表扫描文本 + 逐张查询对象大小，且清理不可逆）
       PROTASK_STORAGE_ORPHAN_CHECK: ${PROTASK_STORAGE_ORPHAN_CHECK:-false}
+      # 站点对外地址（可选兜底，邮件内链接优先使用后台「邮件设置」中的地址）
+      PROTASK_WEB_BASE_URL: ${PROTASK_WEB_BASE_URL:-}
       # 请求均经 webapp(nginx) 或宿主机 nginx 反向代理，信任其追加的真实客户端 IP
       PROTASK_RATE_LIMIT_TRUST_PROXY: "true"
       TZ: UTC

@@ -295,6 +295,9 @@ ssh root@101.133.132.240 'journalctl -u protask -n 50 --no-pager'
 | `PROTASK_OSS_ACCESS_KEY_ID` / `_SECRET` | — | RAM 子账号凭证，仅授权下列两个桶 |
 | `PROTASK_OSS_PUBLIC_BUCKET` / `_PRIVATE_BUCKET` | — | 公开图片桶 / 私有附件桶（附件桶须为私有读写） |
 | `PROTASK_OSS_PUBLIC_PREFIX` / `_PRIVATE_PREFIX` | `uploads/` / `attachments/` | 对象 key 前缀；库内存的是前缀之后的相对路径，上线后不可更改 |
+| `PROTASK_WEB_BASE_URL` | 空（回退请求 Origin） | 站点对外地址；邮件内重置链接优先使用后台「邮件设置」中的地址，未填时用此值兜底 |
+| 邮件 SMTP | 管理后台「邮件设置」 | 主机/端口/账号/密码/发件人/SSL/STARTTLS 存 `mail_setting` 表，保存后立即生效，不再使用环境变量 |
+| `protask.auth.rate-limit.password-reset` | `3` | 忘记密码申请接口单 IP 每分钟次数（复用无环境变量） |
 
 存储抽象为 `FileStorage` 接口（`server/src/main/java/com/protask/storage/`），已有本地磁盘（`LocalFileStorage`）与阿里云 OSS（`OssFileStorage`）两个实现，`FileStorageConfig` 按 `protask.storage.backend` 条件装配，业务层（上传、鉴权下载、孤儿清理、巡检统计）只依赖 `StorageRegistry`，切换后端无需改代码或迁移库内数据。
 
@@ -315,6 +318,9 @@ OSS 模式下公开图片仍走 `/api/v1/upload/files/{filename}` 同源返回�
 | POST | /api/v1/auth/change-password | 修改密码 |
 | POST | /api/v1/auth/invites | 生成一次性邀请链接 |
 | GET | /api/v1/auth/invites/validate | 校验邀请链接有效性 |
+| POST | /api/v1/auth/password-reset/request | 忘记密码：按用户名或邮箱申请重置链接（24 小时、一次性，统一返回成功） |
+| GET | /api/v1/auth/password-reset/validate | 校验重置链接状态（valid/used/expired/invalid） |
+| POST | /api/v1/auth/password-reset/confirm | 凭重置链接设置新密码（成功后旧 token 全部失效） |
 | GET | /api/v1/users | 用户列表（任务分配用） |
 
 ### 项目
@@ -388,7 +394,12 @@ OSS 模式下公开图片仍走 `/api/v1/upload/files/{filename}` 同源返回�
 | GET | /api/v1/templates | 模板库列表 |
 | GET/PUT/DELETE | /api/v1/admin/templates/{id} | 管理模板 |
 | GET/POST/PUT/DELETE | /api/v1/admin/users | 管理用户 |
-| PUT | /api/v1/admin/users/{id}/password | 重置用户密码 |
+| PUT | /api/v1/admin/users/{id}/password | 重置用户密码（重置后该用户需强制改密） |
+| GET/PUT | /api/v1/admin/users/default-password | 查询/设置默认密码（仅保存密文，供导入使用） |
+| GET | /api/v1/admin/users/import-template | 下载账号导入模板（.xlsx） |
+| POST | /api/v1/admin/users/import | 批量导入账号（仅普通用户，任一行错误则整体不导入） |
+| GET/PUT | /api/v1/admin/mail-settings | 读取/保存邮件 SMTP 配置（密码不回显，留空表示不修改） |
+| POST | /api/v1/admin/mail-settings/test | 使用已保存配置发送测试邮件 |
 | GET | /api/v1/admin/projects/archived | 归档项目列表 |
 | POST | /api/v1/admin/projects/{id}/restore | 恢复归档项目 |
 | DELETE | /api/v1/admin/projects/{id} | 删除归档项目 |

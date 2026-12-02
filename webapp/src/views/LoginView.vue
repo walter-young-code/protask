@@ -34,6 +34,11 @@ async function handleLogin() {
     // 登录成功：清空上一会话残留的过期错误提示（如 401 未登录消息），再展示成功提示
     appMessage.clear()
     appMessage.success(t('login.success'))
+    // 导入账号/管理员重置密码后必须先修改密码
+    if (userStore.user?.mustChangePassword) {
+      router.push({ name: 'force-password' })
+      return
+    }
     const redirect = (route.query.redirect as string) || '/'
     router.push(redirect)
   } finally {
@@ -71,6 +76,9 @@ async function handleLogin() {
           </el-button>
         </el-form-item>
       </el-form>
+      <div class="auth-footer">
+        <router-link to="/forgot-password" class="auth-link">{{ t('login.forgotPassword') }}</router-link>
+      </div>
       <div class="auth-footer">
         {{ t('login.noAccount') }}
         <router-link to="/register" class="auth-link">{{ t('login.registerNow') }}</router-link>

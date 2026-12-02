@@ -21,6 +21,8 @@ export interface UserVO {
   /** 所属团队名称，未分配时为空 */
   teamName?: string
   role: string
+  /** 是否需要强制修改密码（导入账号、管理员重置密码后为 true） */
+  mustChangePassword?: boolean
 }
 
 /** 登录响应 */
@@ -54,6 +56,8 @@ export interface AdminUserVO {
   avatar?: string
   role: string
   status: number
+  /** 是否需要强制修改密码 */
+  mustChangePassword?: boolean
   teamId?: number
   teamName?: string
   createdAt: string
@@ -119,6 +123,58 @@ export interface AdminUserUpdateRequest {
 /** 管理后台重置密码请求 */
 export interface ResetPasswordRequest {
   password: string
+}
+
+/** 默认密码状态（仅暴露是否已设置） */
+export interface DefaultPasswordVO {
+  configured: boolean
+}
+
+/** 账号导入逐行错误 */
+export interface AdminUserImportErrorVO {
+  row: number
+  message: string
+}
+
+/** 账号导入结果：errors 非空表示校验失败，未写入任何账号 */
+export interface AdminUserImportResultVO {
+  created: number
+  errors: AdminUserImportErrorVO[]
+}
+
+/** 密码重置链接状态：valid / used / expired / invalid */
+export interface PasswordResetTokenVO {
+  valid: boolean
+  status: 'valid' | 'used' | 'expired' | 'invalid'
+}
+
+/** 管理后台邮件配置（不含密码，仅是否已设置） */
+export interface MailSettingVO {
+  enabled: boolean
+  host?: string
+  port: number
+  username?: string
+  passwordSet: boolean
+  sender?: string
+  auth: boolean
+  ssl: boolean
+  starttls: boolean
+  webBaseUrl?: string
+  updatedAt?: string
+}
+
+/** 保存邮件配置请求：password 留空表示不修改 */
+export interface MailSettingRequest {
+  enabled: boolean
+  host?: string
+  port?: number
+  username?: string
+  password?: string
+  sender?: string
+  auth: boolean
+  ssl: boolean
+  starttls: boolean
+  webBaseUrl?: string
 }
 
 /** 项目内成员角色（对齐 Focalboard BoardRole） */

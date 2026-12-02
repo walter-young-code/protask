@@ -1,5 +1,5 @@
 import { get, post } from './request'
-import type { InviteVO, LoginResponse, UserVO } from '@/types'
+import type { InviteVO, LoginResponse, PasswordResetTokenVO, UserVO } from '@/types'
 
 export interface LoginParams {
   username: string
@@ -44,3 +44,15 @@ export const getMe = () => get<UserVO>('/v1/auth/me')
 
 /** 修改当前用户密码（校验旧密码） */
 export const changePassword = (data: ChangePasswordParams) => post<void>('/v1/auth/change-password', data)
+
+/** 申请密码重置链接（account 为用户名称或邮箱，统一返回成功） */
+export const requestPasswordReset = (account: string) =>
+  post<void>('/v1/auth/password-reset/request', { account })
+
+/** 校验密码重置链接状态（重置页加载时调用） */
+export const validatePasswordResetToken = (token: string) =>
+  get<PasswordResetTokenVO>('/v1/auth/password-reset/validate', { token })
+
+/** 凭重置链接设置新密码（一次性凭证） */
+export const confirmPasswordReset = (token: string, newPassword: string) =>
+  post<void>('/v1/auth/password-reset/confirm', { token, newPassword })
