@@ -9,19 +9,25 @@
 | 工具 | 类型 | 说明 |
 | --- | --- | --- |
 | `list_projects` | 只读 | 我的项目列表 |
-| `get_project` | 只读 | 项目详情（含已解析的属性模板 cardProperties 与成员列表），写属性前必查 |
-| `list_tasks` | 只读 | 项目任务列表 |
+| `get_project` | 只读 | 项目详情（含已解析的属性模板 cardProperties、成员列表与 wbsEnabled），写属性前必查 |
+| `list_tasks` | 只读 | 项目任务列表（WBS 项目附带 parentTaskId/wbs/milestone/scheduleMode/durationDays） |
 | `search_tasks` | 只读 | 全局搜索任务 |
 | `get_dashboard` | 只读 | 跨项目仪表盘统计 |
+| `list_dependencies` | 只读 | WBS 项目任务依赖列表（FS/SS/FF/SF + lag，附前后置任务标题） |
 | `create_project` | 写入 | 创建项目 |
 | `update_project` | 写入 | 更新项目（读取现有值后合并，只覆盖传入字段） |
-| `create_task` | 写入 | 创建任务（同名任务默认拒绝，防重复） |
-| `update_task` | 写入 | 更新任务（properties 默认合并而非整体替换） |
+| `create_task` | 写入 | 创建任务（同名任务默认拒绝，防重复；WBS 项目支持 parentTaskId/milestone/scheduleMode/durationDays） |
+| `update_task` | 写入 | 更新任务（properties 默认合并而非整体替换；WBS 项目支持改层级/里程碑/排期） |
+| `copy_task` | 写入 | 复制任务（标题追加副本后缀，不复制评论/附件/依赖） |
+| `move_task` | 写入 | WBS 项目内上移/下移任务（WBS 随之重编号） |
+| `create_dependency` | 写入 | 创建任务依赖（FS/SS/FF/SF + lag，自依赖/重复/环路被拒绝） |
+| `update_dependency` | 写入 | 修改依赖类型或延迟天数 |
 | `add_comment` | 写入 | 给任务添加 Markdown 评论（支持 @提及成员） |
 | `list_attachments` | 只读 | 任务附件分页列表（含公开访问 url 与大小） |
 | `upload_attachment` | 写入 | 上传本地文件为任务附件（白名单 + 大小预检） |
 | `download_attachment` | 只读 | 下载附件到本地文件（落盘，不解析内容） |
 | `delete_task` | 危险 | 删除任务，必须显式传 `confirm: true` |
+| `delete_dependency` | 危险 | 删除任务依赖，必须显式传 `confirm: true` |
 | `delete_project` | 危险 | 删除项目，必须显式传 `confirm: true` |
 
 ## 写入规范守卫（防污染数据）

@@ -88,62 +88,85 @@ export class ProTaskClient {
   }
 
   /**
-   * 统一鉴权请求：注入语言与 token；401 时重新登录并重试一次。
-   * JSON、multipart、二进制下载共用这一条重登链路。
+   * 统一鉴权请求：注入语言与 token；尚未登录时先登录。
+   * 401 重登重试由 withRelogin 统一处理。
    */
   private async fetchWithAuth(path: string, init: RequestInit = {}): Promise<Response> {
-    const doFetch = async () => {
-      if (!this.token) await this.login()
-      const headers = new Headers(init.headers)
-      headers.set('Accept-Language', 'zh-CN')
-      headers.set('Authorization', `Bearer ${this.token}`)
-      return fetch(`${this.baseUrl}${path}`, { ...init, headers })
-    }
-
-    let res = await doFetch()
-    if (res.status === 401) {
-      this.token = null
-      await this.login()
-      res = await doFetch()
-    }
-    return res
+    if (!this.token) await this.login()
+    const headers = new Headers(init.headers)
+    headers.set('Accept-Language', 'zh-CN')
+    headers.set('Authorization', `Bearer ${this.token}`)
+    return fetch(`${this.baseUrl}${path}`, { ...init, headers })
   }
 
   /**
-   * 解析后端错误体为 ApiError：兼容业务 Result 与网关默认 JSON，
-   * 非 JSON 错误体退化为状态码文本。
+   * 带一次重登重试的请求：read 负责解析响应并标记凭证是否失效，
+   * 失效则清 token 重新登录后重发一次（只重试一次，避免错误凭证无限循环）。
+   * JSON、multipart、二进制下载共用这一条重登链路。
    */
-  private static async toApiError(res: Response): Promise<ApiError> {
-    let code = res.status
-    let message = res.statusText || `HTTP ${res.status}`
-    try {
-      const body = (await res.json()) as Partial<ApiResult<unknown>>
-      if (typeof body.code === 'number') code = body.code
-      if (typeof body.message === 'string' && body.message) message = body.message
-    } catch {
-      // 非 JSON 错误体，保留状态码文本
+  private async withRelogin<T>(
+    path: string,
+    init: RequestInit,
+    read: (res: Response) => Promise<{ value: T; authFailed: boolean }>,
+  ): Promise<T> {
+    let res = await this.fetchWithAuth(path, init)
+    let outcome = await read(res)
+    if (outcome.authFailed) {
+      this.token = null
+      await this.login()
+      res = await this.fetchWithAuth(path, init)
+      outcome = await read(res)
     }
+    return outcome.value
+  }
+
+  /**
+   * 凭证失效判定：HTTP 401，或业务 code=401。
+   * 后端 GlobalExceptionHandler 把未登录/凭证失效包成 HTTP 200 + code=401
+   * （如用户改密后旧 token 因 pwdVersion 不匹配被 DisabledUserInterceptor 拒绝），两种都要识别。
+   */
+  private static isUnauthorized(res: Response, code: number | undefined): boolean {
+    return res.status === 401 || code === 401
+  }
+
+  /** 解析 JSON 响应体；非 JSON（网关错误页等）返回 null */
+  private static async parseJson(res: Response): Promise<Partial<ApiResult<unknown>> | null> {
+    try {
+      return (await res.json()) as Partial<ApiResult<unknown>>
+    } catch {
+      return null
+    }
+  }
+
+  /** 由响应与已解析的错误体构造 ApiError；非 JSON 错误体退化为状态码文本 */
+  private static toApiError(res: Response, body: Partial<ApiResult<unknown>> | null): ApiError {
+    const code = typeof body?.code === 'number' ? body.code : res.status
+    const message = body?.message || res.statusText || `HTTP ${res.status}`
     return new ApiError(res.status, code, message)
   }
 
-  /** 通用 JSON 请求：401 时自动重新登录并重试一次 */
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.fetchWithAuth(path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+  /**
+   * 解析 Result<T> 信封：成功返回 data；凭证失效标记 authFailed 交给 withRelogin 重登；
+   * 其余错误抛 ApiError（兼容业务 Result 与网关默认 JSON）。
+   */
+  private static async readEnvelope<T>(res: Response): Promise<{ value: T; authFailed: boolean }> {
+    const body = await ProTaskClient.parseJson(res)
+    if (res.ok && body?.code === 200) return { value: body.data as T, authFailed: false }
+    if (ProTaskClient.isUnauthorized(res, body?.code)) return { value: undefined as T, authFailed: true }
+    throw ProTaskClient.toApiError(res, body)
+  }
 
-    let parsed: ApiResult<T> | null = null
-    try {
-      parsed = (await res.json()) as ApiResult<T>
-    } catch {
-      throw new ApiError(res.status, res.status, `后端返回非 JSON 响应 (${res.status})`)
-    }
-    if (!res.ok || parsed.code !== 200) {
-      throw new ApiError(res.status, parsed.code, parsed.message || res.statusText)
-    }
-    return parsed.data
+  /** 通用 JSON 请求：凭证失效时自动重新登录并重试一次 */
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.withRelogin<T>(
+      path,
+      {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      (res) => ProTaskClient.readEnvelope<T>(res),
+    )
   }
 
   get<T>(path: string): Promise<T> {
@@ -156,6 +179,10 @@ export class ProTaskClient {
 
   put<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>('PUT', path, body)
+  }
+
+  patch<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>('PATCH', path, body)
   }
 
   delete<T>(path: string): Promise<T> {
@@ -174,14 +201,9 @@ export class ProTaskClient {
     const form = new FormData()
     form.append('file', new Blob([data], { type: guessContentType(originalName) }), originalName)
 
-    const res = await this.fetchWithAuth(path, { method: 'POST', body: form })
-    if (!res.ok) throw await ProTaskClient.toApiError(res)
-
-    const parsed = (await res.json()) as ApiResult<T>
-    if (parsed.code !== 200) {
-      throw new ApiError(res.status, parsed.code, parsed.message || res.statusText)
-    }
-    return parsed.data
+    return this.withRelogin<T>(path, { method: 'POST', body: form }, (res) =>
+      ProTaskClient.readEnvelope<T>(res),
+    )
   }
 
   /**
@@ -189,8 +211,20 @@ export class ProTaskClient {
    * 二进制不进入 MCP 文本通道，只返回落盘路径与元信息。
    */
   async downloadToFile(path: string, destPath: string): Promise<DownloadResult> {
-    const res = await this.fetchWithAuth(path)
-    if (!res.ok) throw await ProTaskClient.toApiError(res)
+    const res = await this.withRelogin(
+      path,
+      {},
+      async (res) => {
+        // 成功且为文件流（附件白名单不含 json，正常下载不会是 JSON）
+        if (res.ok && !(res.headers.get('content-type') ?? '').includes('application/json')) {
+          return { value: res, authFailed: false }
+        }
+        // 其余情况按 Result 信封解析：识别 code=401，或抛出带文案的 ApiError
+        const body = await ProTaskClient.parseJson(res)
+        if (ProTaskClient.isUnauthorized(res, body?.code)) return { value: res, authFailed: true }
+        throw ProTaskClient.toApiError(res, body)
+      },
+    )
 
     const content = Buffer.from(await res.arrayBuffer())
     await mkdir(dirname(destPath), { recursive: true })

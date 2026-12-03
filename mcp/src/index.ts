@@ -19,7 +19,7 @@ import { basename, resolve } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { ApiError, ProTaskClient, type ProjectMemberVO } from './client.js'
+import { ApiError, ProTaskClient, type CardPropertyDef, type ProjectMemberVO } from './client.js'
 import {
   ATTACHMENT_EXTENSION_HINT,
   ValidationError,
@@ -70,6 +70,33 @@ interface TaskVO {
   createdAt?: string
   updatedAt?: string
   properties?: Record<string, unknown>
+  /** 附件数量 */
+  attachmentCount?: number
+  /** 父任务 ID（仅 WBS 项目返回，根任务为 null） */
+  parentTaskId?: number | null
+  /** WBS 编码（仅 WBS 项目按树序自动编号，只读） */
+  wbs?: string | null
+  /** 直接子任务数（仅 WBS 项目返回） */
+  childCount?: number
+  /** 里程碑标记 */
+  milestone?: boolean
+  /** 计划模式 manual/auto（仅 WBS 项目有意义） */
+  scheduleMode?: string
+  /** 显式工期（自然日含首日），null=按起止日期推导 */
+  durationDays?: number | null
+  /** 自动计划开始约束（不得早于），null=纯前置驱动 */
+  startConstraint?: string | null
+}
+
+interface DependencyVO {
+  id: number
+  projectId: number
+  predecessorId: number
+  successorId: number
+  /** 依赖类型 FS/SS/FF/SF */
+  type: string
+  /** 延迟天数，负数=提前量 */
+  lag: number
 }
 
 interface ProjectVO {
@@ -118,7 +145,32 @@ function compactTask(t: TaskVO): Record<string, unknown> {
       : {}),
     ...(t.creatorName ? { creatorName: t.creatorName } : {}),
     ...(t.updatedAt ? { updatedAt: t.updatedAt } : {}),
+    ...(t.attachmentCount ? { attachmentCount: t.attachmentCount } : {}),
+    // WBS 项目：层级与排期字段（非 WBS 项目后端不返回，自动省略）
+    ...(t.parentTaskId != null ? { parentTaskId: t.parentTaskId } : {}),
+    ...(t.wbs ? { wbs: t.wbs } : {}),
+    ...(t.childCount ? { childCount: t.childCount } : {}),
+    ...(t.milestone ? { milestone: true } : {}),
+    ...(t.scheduleMode ? { scheduleMode: t.scheduleMode } : {}),
+    ...(t.durationDays != null ? { durationDays: t.durationDays } : {}),
+    ...(t.startConstraint ? { startConstraint: t.startConstraint } : {}),
     properties: t.properties ?? {},
+  }
+}
+
+/** 项目是否启用 WBS（属性模板含内置 wbs 属性时才支持层级/排期/依赖） */
+function isWbsProject(template: CardPropertyDef[]): boolean {
+  return template.some((p) => p.id === 'wbs')
+}
+
+/** WBS 专属参数在非 WBS 项目被调用时拒绝，避免后端静默忽略让 Agent 误以为已生效 */
+function requireWbs(template: CardPropertyDef[], fields: string[]): void {
+  if (fields.length === 0) return
+  if (!isWbsProject(template)) {
+    throw new ValidationError(
+      `项目未启用 WBS（属性模板中无 wbs 属性），不支持 ${fields.join('/')}；` +
+        `后端会静默忽略这些参数，请去掉后重试。`,
+    )
   }
 }
 
@@ -148,6 +200,16 @@ async function loadProjectContext(projectId: number) {
   return { project, template, members }
 }
 
+/**
+ * 从任务列表回读单个任务的完整 VO。
+ * 创建/更新/复制接口的返回体不含 parentTaskId/wbs/childCount（仅列表接口填充），
+ * 回读一次保证 Agent 拿到层级与排期的最终状态（自动排程也可能改写日期）。
+ */
+async function fetchTaskVO(projectId: number, taskId: number): Promise<TaskVO | undefined> {
+  const tasks = await client.get<TaskVO[]>(`/api/v1/projects/${projectId}/tasks`)
+  return tasks.find((t) => t.id === taskId)
+}
+
 /* ------------------------- 附件限制 ------------------------- */
 
 /**
@@ -169,7 +231,7 @@ const MAX_ATTACHMENT_BYTES = parseMaxFileSize(process.env.PROTASK_MAX_FILE_SIZE)
 /* ------------------------- 服务定义 ------------------------- */
 
 const server = new McpServer(
-  { name: 'protask', version: '1.1.1' },
+  { name: 'protask', version: '1.2.0' },
   {
     instructions: `ProTask 团队任务管理系统的 MCP 服务。
 
@@ -180,7 +242,11 @@ const server = new McpServer(
 4. 标题必须是单行文本；正文使用纯 Markdown，不要夹带 HTML。
 5. 创建任务前先 list_tasks 确认无同名任务，避免重复创建；更新任务只传需要变更的字段。
 6. 删除操作必须显式传入 confirm=true，且仅当用户明确要求时执行。
-7. 附件：upload_attachment 仅接受本地文件路径，上传前会校验扩展名白名单与单文件大小上限；
+7. 层级与排期（仅 get_project 返回 wbsEnabled=true 的 WBS 项目支持）：parentTaskId 指定父任务（更新时 0=设为根任务）；
+   milestone 仅在开始/截止同日时允许；scheduleMode=auto 的任务日期由前置依赖驱动，手动任务可设 durationDays；
+   properties 中的 wbs 是系统只读属性，禁止写入。
+8. 依赖关系通过 create_dependency 建立（FS/SS/FF/SF + lag 天数），前后置任务必须属于同一项目；调整同级顺序用 move_task。
+9. 附件：upload_attachment 仅接受本地文件路径，上传前会校验扩展名白名单与单文件大小上限；
    图片上传后可用返回的 url 在 Markdown 中引用，其他类型需用 download_attachment 先落盘再处理。`,
   },
 )
@@ -191,7 +257,7 @@ server.registerTool(
   'list_projects',
   {
     title: '查询我的项目列表',
-    description: '列出当前用户参与的所有项目（含角色、分类）。只读。',
+    description: '列出当前用户参与的所有项目（含角色、分类与 wbsEnabled）。只读。',
     inputSchema: {},
   },
   async () => {
@@ -206,6 +272,7 @@ server.registerTool(
           categoryName: p.categoryName ?? null,
           myRole: p.myRole,
           description: p.description ?? '',
+          wbsEnabled: isWbsProject(ProTaskClient.parseCardProperties(p.cardProperties)),
         })),
       )
     } catch (err) {
@@ -219,7 +286,7 @@ server.registerTool(
   {
     title: '查询项目详情',
     description:
-      '获取项目详情，包含已解析的 cardProperties 属性模板（id/type/options）与成员列表（userId/角色）。写入任务属性前必须先调用本工具。只读。',
+      '获取项目详情，包含已解析的 cardProperties 属性模板（id/type/options）、成员列表（userId/角色）与 wbsEnabled（是否支持层级/排期/依赖）。写入任务属性前必须先调用本工具。只读。',
     inputSchema: { projectId: z.number().int().positive().describe('项目 ID') },
   },
   async ({ projectId }) => {
@@ -233,6 +300,7 @@ server.registerTool(
         icon: project.icon ?? '',
         categoryName: project.categoryName ?? null,
         myRole: project.myRole,
+        wbsEnabled: isWbsProject(template),
         cardProperties: template,
         members: members.map((m) => ({
           userId: m.userId,
@@ -251,7 +319,8 @@ server.registerTool(
   'list_tasks',
   {
     title: '查询项目任务列表',
-    description: '列出指定项目下的全部任务（含动态属性 properties）。只读。',
+    description:
+      '列出指定项目下的全部任务（含动态属性 properties；WBS 项目额外返回 parentTaskId/wbs/childCount/milestone/scheduleMode/durationDays）。只读。',
     inputSchema: { projectId: z.number().int().positive().describe('项目 ID') },
   },
   async ({ projectId }) => {
@@ -365,7 +434,8 @@ server.registerTool(
   {
     title: '创建任务',
     description:
-      '在项目下创建任务。写入规范：title 单行 ≤200 字符；description 为纯 Markdown；properties 必须严格匹配项目 cardProperties 模板（先用 get_project 查看），select 用选项 id、日期用 YYYY-MM-DD、成员用 userId。同名任务已存在时会被拒绝（防重复污染），除非显式 allowDuplicate=true。',
+      '在项目下创建任务。写入规范：title 单行 ≤200 字符；description 为纯 Markdown；properties 必须严格匹配项目 cardProperties 模板（先用 get_project 查看），select 用选项 id、日期用 YYYY-MM-DD、成员用 userId。同名任务已存在时会被拒绝（防重复污染），除非显式 allowDuplicate=true。' +
+      'WBS 项目（wbsEnabled=true）额外支持：parentTaskId 挂到指定父任务下（缺省为根任务）、milestone=true（需 startDate/dueDate 同日）、scheduleMode/durationDays（计划模式与显式工期）。',
     inputSchema: {
       projectId: z.number().int().positive().describe('项目 ID'),
       title: z.string().describe('任务标题（单行，≤200 字符）'),
@@ -376,6 +446,10 @@ server.registerTool(
         .optional()
         .describe('动态属性键值对，键必须是项目模板中的属性 id'),
       allowDuplicate: z.boolean().optional().describe('允许创建同名任务，默认 false'),
+      parentTaskId: z.number().int().positive().optional().describe('父任务 ID（仅 WBS 项目），缺省为根任务'),
+      milestone: z.boolean().optional().describe('是否里程碑（仅 WBS 项目；true 需 startDate 与 dueDate 同日）'),
+      scheduleMode: z.enum(['manual', 'auto']).optional().describe('计划模式（仅 WBS 项目）：manual 手动 / auto 由前置依赖驱动'),
+      durationDays: z.number().int().min(1).max(3650).optional().describe('显式工期（自然日含首日，仅 WBS 项目；里程碑忽略）'),
     },
   },
   async (args) => {
@@ -385,6 +459,12 @@ server.registerTool(
       const icon = sanitizeIcon(args.icon)
 
       const { template, members } = await loadProjectContext(args.projectId)
+      requireWbs(template, [
+        ...(args.parentTaskId !== undefined ? ['parentTaskId'] : []),
+        ...(args.milestone !== undefined ? ['milestone'] : []),
+        ...(args.scheduleMode !== undefined ? ['scheduleMode'] : []),
+        ...(args.durationDays !== undefined ? ['durationDays'] : []),
+      ])
 
       // 防重复创建：同名任务已存在时拒绝，引导改用 update_task
       const existing = await client.get<TaskVO[]>(`/api/v1/projects/${args.projectId}/tasks`)
@@ -397,8 +477,27 @@ server.registerTool(
       }
 
       const properties = args.properties ? validateProperties(template, args.properties, members) : undefined
-      const body = { title, description, icon, properties }
-      return json(await client.post<TaskVO>(`/api/v1/projects/${args.projectId}/tasks`, body))
+      const body = {
+        title,
+        description,
+        icon,
+        properties,
+        ...(args.parentTaskId !== undefined ? { parentTaskId: args.parentTaskId } : {}),
+      }
+      let created = await client.post<TaskVO>(`/api/v1/projects/${args.projectId}/tasks`, body)
+
+      // 创建接口不消费里程碑/计划模式/工期（仅更新接口处理），创建后立即补一次更新
+      const schedule = {
+        ...(args.milestone !== undefined ? { milestone: args.milestone } : {}),
+        ...(args.scheduleMode !== undefined ? { scheduleMode: args.scheduleMode } : {}),
+        ...(args.durationDays !== undefined ? { durationDays: args.durationDays } : {}),
+      }
+      if (Object.keys(schedule).length > 0) {
+        created = await client.put<TaskVO>(`/api/v1/tasks/${created.id}`, { ...body, ...schedule })
+      }
+      // 回读完整 VO（含 WBS 层级字段与排程后的日期）
+      created = (await fetchTaskVO(args.projectId, created.id)) ?? created
+      return json(created)
     } catch (err) {
       return failResult(err)
     }
@@ -410,7 +509,8 @@ server.registerTool(
   {
     title: '更新任务',
     description:
-      '更新任务（只覆盖传入的字段）。properties 默认与现有属性合并（只改传入的键），传 replaceAllProperties=true 才整体替换。写入规范同 create_task。',
+      '更新任务（只覆盖传入的字段）。properties 默认与现有属性合并（只改传入的键），传 replaceAllProperties=true 才整体替换。写入规范同 create_task。' +
+      'WBS 项目（wbsEnabled=true）额外支持：parentTaskId 改变层级（0=设为根任务，其余=指定父任务）、milestone（需起止同日）、scheduleMode、durationDays（手动任务会同步截止=开始+工期-1）、clearConstraint=true 清除自动任务的开始约束。',
     inputSchema: {
       projectId: z.number().int().positive().describe('任务所属项目 ID'),
       taskId: z.number().int().positive().describe('任务 ID'),
@@ -422,11 +522,24 @@ server.registerTool(
         .optional()
         .describe('要更新的属性键值对（与现有属性合并）；值为 null 表示清空该属性'),
       replaceAllProperties: z.boolean().optional().describe('整体替换所有属性，默认 false（合并）'),
+      parentTaskId: z.number().int().min(0).optional().describe('父任务 ID（仅 WBS 项目）：0=设为根任务，其余=指定父任务'),
+      milestone: z.boolean().optional().describe('是否里程碑（仅 WBS 项目；true 需 startDate 与 dueDate 同日）'),
+      scheduleMode: z.enum(['manual', 'auto']).optional().describe('计划模式（仅 WBS 项目）'),
+      durationDays: z.number().int().min(1).max(3650).optional().describe('显式工期（自然日含首日，仅 WBS 项目；里程碑忽略）'),
+      clearConstraint: z.boolean().optional().describe('清除自动计划任务的开始约束，恢复纯前置驱动（仅 WBS 项目），默认 false'),
     },
   },
   async (args) => {
     try {
       const { template, members } = await loadProjectContext(args.projectId)
+      const schedule = {
+        ...(args.parentTaskId !== undefined ? { parentTaskId: args.parentTaskId } : {}),
+        ...(args.milestone !== undefined ? { milestone: args.milestone } : {}),
+        ...(args.scheduleMode !== undefined ? { scheduleMode: args.scheduleMode } : {}),
+        ...(args.durationDays !== undefined ? { durationDays: args.durationDays } : {}),
+        ...(args.clearConstraint ? { clearConstraint: true } : {}),
+      }
+      requireWbs(template, Object.keys(schedule))
 
       const tasks = await client.get<TaskVO[]>(`/api/v1/projects/${args.projectId}/tasks`)
       const current = tasks.find((t) => t.id === args.taskId)
@@ -445,8 +558,9 @@ server.registerTool(
         properties = current.properties
       }
 
-      const body = { title, description, icon, properties }
-      return json(await client.put<TaskVO>(`/api/v1/tasks/${args.taskId}`, body))
+      const body = { title, description, icon, properties, ...schedule }
+      const updated = await client.put<TaskVO>(`/api/v1/tasks/${args.taskId}`, body)
+      return json((await fetchTaskVO(args.projectId, args.taskId)) ?? updated)
     } catch (err) {
       return failResult(err)
     }
@@ -481,6 +595,162 @@ server.registerTool(
         mentionUserIds,
       }
       return json(await client.post<unknown>(`/api/v1/projects/${args.projectId}/blocks`, body))
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+/* ------------------------- WBS 层级与依赖工具 ------------------------- */
+
+const DEPENDENCY_TYPE_SCHEMA = z.enum(['FS', 'SS', 'FF', 'SF'])
+
+server.registerTool(
+  'list_dependencies',
+  {
+    title: '查询任务依赖关系',
+    description:
+      '列出 WBS 项目的全部任务依赖（FS/SS/FF/SF + 延迟天数），附带前后置任务标题便于定位。非 WBS 项目返回空列表。只读。',
+    inputSchema: { projectId: z.number().int().positive().describe('项目 ID') },
+  },
+  async ({ projectId }) => {
+    try {
+      const [dependencies, tasks] = await Promise.all([
+        client.get<DependencyVO[]>(`/api/v1/projects/${projectId}/dependencies`),
+        client.get<TaskVO[]>(`/api/v1/projects/${projectId}/tasks`),
+      ])
+      const titleOf = (id: number) => tasks.find((t) => t.id === id)?.title ?? null
+      return json({
+        total: dependencies.length,
+        dependencies: dependencies.map((d) => ({
+          id: d.id,
+          predecessorId: d.predecessorId,
+          predecessorTitle: titleOf(d.predecessorId),
+          successorId: d.successorId,
+          successorTitle: titleOf(d.successorId),
+          type: d.type,
+          lag: d.lag,
+        })),
+      })
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'create_dependency',
+  {
+    title: '创建任务依赖',
+    description:
+      '在 WBS 项目的两个任务之间建立依赖（需卡片管理权限）。predecessorId 为前置任务、successorId 为后置任务，类型默认 FS（完成-开始）；lag 为延迟天数，负数表示提前量。自依赖、重复依赖与循环依赖会被拒绝。',
+    inputSchema: {
+      projectId: z.number().int().positive().describe('项目 ID'),
+      predecessorId: z.number().int().positive().describe('前置任务 ID'),
+      successorId: z.number().int().positive().describe('后置任务 ID'),
+      type: DEPENDENCY_TYPE_SCHEMA.optional().describe('依赖类型：FS 完成-开始 / SS 开始-开始 / FF 完成-完成 / SF 开始-完成，默认 FS'),
+      lag: z.number().int().min(-365).max(365).optional().describe('延迟天数 [-365, 365]，默认 0，负数=提前量'),
+    },
+  },
+  async (args) => {
+    try {
+      if (args.predecessorId === args.successorId) {
+        throw new ValidationError('前置任务与后置任务不能相同')
+      }
+      const body = {
+        predecessorId: args.predecessorId,
+        successorId: args.successorId,
+        ...(args.type !== undefined ? { type: args.type } : {}),
+        ...(args.lag !== undefined ? { lag: args.lag } : {}),
+      }
+      return json(await client.post<DependencyVO>(`/api/v1/projects/${args.projectId}/dependencies`, body))
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'update_dependency',
+  {
+    title: '修改任务依赖',
+    description: '修改依赖的类型与延迟天数（字段缺省表示不修改，需卡片管理权限）。依赖 ID 来自 list_dependencies。',
+    inputSchema: {
+      dependencyId: z.number().int().positive().describe('依赖 ID'),
+      type: DEPENDENCY_TYPE_SCHEMA.optional().describe('依赖类型：FS / SS / FF / SF'),
+      lag: z.number().int().min(-365).max(365).optional().describe('延迟天数 [-365, 365]，负数=提前量'),
+    },
+  },
+  async (args) => {
+    try {
+      if (args.type === undefined && args.lag === undefined) {
+        throw new ValidationError('type 与 lag 至少传入一个（缺省字段表示不修改）')
+      }
+      const body = {
+        ...(args.type !== undefined ? { type: args.type } : {}),
+        ...(args.lag !== undefined ? { lag: args.lag } : {}),
+      }
+      return json(await client.patch<DependencyVO>(`/api/v1/dependencies/${args.dependencyId}`, body))
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'delete_dependency',
+  {
+    title: '删除任务依赖',
+    description:
+      '删除一条任务依赖（需卡片管理权限）。危险操作：必须显式传入 confirm=true，且仅在用户明确要求时调用。依赖 ID 来自 list_dependencies。',
+    inputSchema: {
+      dependencyId: z.number().int().positive().describe('依赖 ID'),
+      confirm: z.literal(true).describe('必须显式传 true 才会执行删除'),
+    },
+  },
+  async (args) => {
+    try {
+      await client.delete<void>(`/api/v1/dependencies/${args.dependencyId}`)
+      return json({ deleted: true, dependencyId: args.dependencyId })
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'move_task',
+  {
+    title: '移动任务顺序',
+    description:
+      '在同一父任务下上移/下移任务（仅 WBS 项目，WBS 编码随之重编号，需卡片管理权限）。若需改变层级请用 update_task 的 parentTaskId。',
+    inputSchema: {
+      taskId: z.number().int().positive().describe('任务 ID'),
+      direction: z.enum(['up', 'down']).describe('移动方向：up 上移 / down 下移'),
+    },
+  },
+  async (args) => {
+    try {
+      await client.post<void>(`/api/v1/tasks/${args.taskId}/move`, { direction: args.direction })
+      return json({ moved: true, taskId: args.taskId, direction: args.direction })
+    } catch (err) {
+      return failResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'copy_task',
+  {
+    title: '复制任务',
+    description:
+      '在同一项目内复制任务（标题自动追加副本后缀），复制图标、描述、属性、里程碑与计划模式；不复制评论、附件与依赖。WBS 项目副本挂在源任务的同级末尾。需卡片管理权限。',
+    inputSchema: { taskId: z.number().int().positive().describe('源任务 ID') },
+  },
+  async (args) => {
+    try {
+      const copy = await client.post<TaskVO>(`/api/v1/tasks/${args.taskId}/copy`)
+      return json((await fetchTaskVO(copy.projectId, copy.id)) ?? copy)
     } catch (err) {
       return failResult(err)
     }

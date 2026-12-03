@@ -8,13 +8,17 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { readFileSync } from 'node:fs'
 
 // 凭证支持环境变量或 testtmp/mcp-creds.json（{username,password}）
+const CREDS_FILE = new URL('../testtmp/mcp-creds.json', import.meta.url).pathname.replace(/^\//, '')
 let USERNAME = process.env.PROTASK_USERNAME
 let PASSWORD = process.env.PROTASK_PASSWORD
+// 环境变量凭证优先；凭证文件仅在未提供环境变量时使用，避免过期文件覆盖环境变量
+let credsFile
 if (!USERNAME || !PASSWORD) {
   try {
-    const creds = JSON.parse(readFileSync('../testtmp/mcp-creds.json', 'utf8'))
+    const creds = JSON.parse(readFileSync(CREDS_FILE, 'utf8'))
     USERNAME = creds.username
     PASSWORD = creds.password
+    credsFile = CREDS_FILE
   } catch {
     /* ignore */
   }
@@ -24,16 +28,16 @@ if (!USERNAME || !PASSWORD) {
   process.exit(1)
 }
 
-const CREDS_FILE = new URL('../testtmp/mcp-creds.json', import.meta.url).pathname.replace(/^\//, '')
 const transport = new StdioClientTransport({
   command: 'node',
   args: ['dist/index.js'],
   cwd: process.cwd(),
   env: {
     ...process.env,
-    PROTASK_CREDS_FILE: CREDS_FILE,
-    PROTASK_USERNAME: undefined,
-    PROTASK_PASSWORD: undefined,
+    // 子进程只走一种凭证来源：有凭证文件则只传文件，否则只传用户名/密码
+    PROTASK_CREDS_FILE: credsFile,
+    PROTASK_USERNAME: credsFile ? undefined : USERNAME,
+    PROTASK_PASSWORD: credsFile ? undefined : PASSWORD,
   },
   stderr: 'pipe',
 })
@@ -61,7 +65,7 @@ function textOf(result) {
 const tools = await client.listTools()
 const names = tools.tools.map((t) => t.name)
 console.log('工具清单:', names.join(', '))
-check('注册了 15 个工具', names.length === 15)
+check('注册了 21 个工具', names.length === 21)
 
 // 2. 只读：项目列表
 const projects = await client.callTool({ name: 'list_projects', arguments: {} })
@@ -71,13 +75,16 @@ check('list_projects 返回数组', Array.isArray(projData), textOf(projects).sl
 if (projData.length === 0) {
   console.log('无可用项目，跳过写入用例')
 } else {
-  const project = projData[0]
+  // 优先选 WBS 项目以覆盖层级/依赖用例
+  const project = projData.find((p) => p.wbsEnabled) ?? projData[0]
+  console.log(`使用项目: ${project.id} ${project.name} (wbsEnabled=${project.wbsEnabled})`)
 
   // 3. 项目详情（属性模板 + 成员）
   const detail = await client.callTool({ name: 'get_project', arguments: { projectId: project.id } })
   const detailData = JSON.parse(textOf(detail))
   check('get_project 含 cardProperties 数组', Array.isArray(detailData.cardProperties))
   check('get_project 含 members 数组', Array.isArray(detailData.members))
+  check('get_project 含 wbsEnabled 布尔值', typeof detailData.wbsEnabled === 'boolean')
 
   // 4. 任务列表
   const tasks = await client.callTool({ name: 'list_tasks', arguments: { projectId: project.id } })
@@ -141,6 +148,77 @@ if (projData.length === 0) {
     arguments: { projectId: project.id, taskId: created.id, content: '来自 MCP 的评论 <img src=x>' },
   })
   check('评论写入且 HTML 被净化', !comment.isError && textOf(comment).includes('来自 MCP 的评论') && !textOf(comment).includes('<img'))
+
+  // 9b. WBS 层级/排期/依赖能力（仅 wbsEnabled 项目；非 WBS 项目验证门禁拒绝）
+  if (detailData.wbsEnabled) {
+    const wbsWrite = await client.callTool({
+      name: 'update_task',
+      arguments: { projectId: project.id, taskId: created.id, properties: { wbs: '9.9' } },
+    })
+    check('wbs 只读属性写入被拒绝', wbsWrite.isError === true && textOf(wbsWrite).includes('只读'), textOf(wbsWrite).slice(0, 200))
+
+    const child = await client.callTool({
+      name: 'create_task',
+      arguments: { projectId: project.id, title: 'MCP子任务', parentTaskId: created.id },
+    })
+    const childData = JSON.parse(textOf(child))
+    check('create_task parentTaskId 创建子任务', !child.isError && childData.parentTaskId === created.id, textOf(child).slice(0, 200))
+
+    const dep = await client.callTool({
+      name: 'create_dependency',
+      arguments: { projectId: project.id, predecessorId: created.id, successorId: childData.id, type: 'FS', lag: 1 },
+    })
+    const depData = JSON.parse(textOf(dep))
+    check('create_dependency 成功', !dep.isError && depData.type === 'FS' && depData.lag === 1, textOf(dep).slice(0, 200))
+
+    const selfDep = await client.callTool({
+      name: 'create_dependency',
+      arguments: { projectId: project.id, predecessorId: created.id, successorId: created.id },
+    })
+    check('自依赖被拒绝', selfDep.isError === true, textOf(selfDep).slice(0, 200))
+
+    const list = await client.callTool({ name: 'list_dependencies', arguments: { projectId: project.id } })
+    const listData = JSON.parse(textOf(list))
+    check(
+      'list_dependencies 含任务标题',
+      !list.isError && listData.dependencies.some((d) => d.id === depData.id && d.predecessorTitle === created.title),
+      textOf(list).slice(0, 200),
+    )
+
+    const upd = await client.callTool({ name: 'update_dependency', arguments: { dependencyId: depData.id, lag: 2 } })
+    check('update_dependency 修改 lag', !upd.isError && JSON.parse(textOf(upd)).lag === 2, textOf(upd).slice(0, 200))
+
+    const copy = await client.callTool({ name: 'copy_task', arguments: { taskId: created.id } })
+    const copyData = JSON.parse(textOf(copy))
+    check(
+      'copy_task 成功且挂在同级',
+      !copy.isError && copyData.id !== created.id && copyData.parentTaskId === created.parentTaskId,
+      textOf(copy).slice(0, 200),
+    )
+    const mv = await client.callTool({ name: 'move_task', arguments: { taskId: copyData.id, direction: 'up' } })
+    check('move_task 成功', !mv.isError, textOf(mv).slice(0, 200))
+    // 副本位于源任务同级（根级），不会随源任务级联删除，需单独清理
+    await client.callTool({ name: 'delete_task', arguments: { taskId: copyData.id, confirm: true } })
+
+    const delDep = await client.callTool({ name: 'delete_dependency', arguments: { dependencyId: depData.id, confirm: true } })
+    check('delete_dependency 成功', !delDep.isError, textOf(delDep).slice(0, 200))
+
+    // 若同时存在非 WBS 项目，验证门禁拒绝
+    const plain = projData.find((p) => !p.wbsEnabled)
+    if (plain) {
+      const rejected = await client.callTool({
+        name: 'create_task',
+        arguments: { projectId: plain.id, title: 'MCP非WBS测试', parentTaskId: created.id },
+      })
+      check('非 WBS 项目传 parentTaskId 被拒绝', rejected.isError === true && textOf(rejected).includes('未启用 WBS'), textOf(rejected).slice(0, 200))
+    }
+  } else {
+    const rejected = await client.callTool({
+      name: 'create_task',
+      arguments: { projectId: project.id, title: 'MCP非WBS测试', parentTaskId: created.id },
+    })
+    check('非 WBS 项目传 parentTaskId 被拒绝', rejected.isError === true && textOf(rejected).includes('未启用 WBS'), textOf(rejected).slice(0, 200))
+  }
 
   // 10. 危险操作守卫：confirm 缺失被 zod 拒绝（SDK 可能以异常或 isError 返回）
   let noConfirmRejected = false

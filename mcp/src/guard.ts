@@ -26,6 +26,12 @@ const HTML_TAG_RE = /<\/?[a-z][^>]*>/gi
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 
+/**
+ * 系统只读内置属性：出现在项目 cardProperties 模板中但由系统维护，禁止 Agent 直接写入。
+ * wbs = WBS 编码，由任务层级（parentTaskId）与顺序（move_task）自动生成。
+ */
+const READONLY_PROPERTY_IDS = new Set(['wbs'])
+
 function fail(message: string): never {
   throw new ValidationError(message)
 }
@@ -124,6 +130,12 @@ export function validateProperties(
   const cleaned: Record<string, unknown> = {}
 
   for (const [key, rawValue] of Object.entries(properties)) {
+    if (READONLY_PROPERTY_IDS.has(key)) {
+      fail(
+        `属性 "${key}" 是系统只读属性（WBS 编码由任务层级与顺序自动生成），禁止直接写入。` +
+          `如需调整 WBS 编号，请通过 create_task/update_task 的 parentTaskId 改变层级，或用 move_task 调整顺序。`,
+      )
+    }
     if (!templateIds.has(key)) {
       const available = template.map((p) => p.id).join(', ') || '（该项目暂无属性模板）'
       fail(
