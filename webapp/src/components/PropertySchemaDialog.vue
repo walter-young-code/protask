@@ -92,10 +92,6 @@ function onDragEnd() {
     reorderProperties(localOrder.value.map((p) => p.id))
   }
 }
-
-function close() {
-  emit('update:modelValue', false)
-}
 </script>
 
 <template>
@@ -107,8 +103,6 @@ function close() {
     class="property-schema-dialog"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <p class="property-schema-hint">{{ t('property.settingsHint') }}{{ t('property.dragHint') }}</p>
-
     <!-- WBS 门禁说明：添加「WBS 编码」解锁层级/甘特/依赖/导出，并自动绑定开始/截止日期（必要字段锁定不可删） -->
     <el-alert
       :title="t('property.wbsHint')"
@@ -141,13 +135,16 @@ function close() {
         <span v-else class="property-schema-drag is-locked">
           <el-icon><Lock /></el-icon>
         </span>
-        <PropertyMenu
-          :property="prop"
-          :initial-open="newPropertyId === prop.id"
-          :delete-disabled="isLocked(prop)"
-          @change="changeProperty"
-          @delete="deleteProperty(prop)"
-        />
+        <div class="property-schema-name">
+          <PropertyMenu
+            :property="prop"
+            :initial-open="newPropertyId === prop.id"
+            :delete-disabled="isLocked(prop)"
+            hide-caret
+            @change="changeProperty"
+            @delete="deleteProperty(prop)"
+          />
+        </div>
         <span class="property-schema-meta">
           <el-tag v-if="isLocked(prop)" size="small" type="warning" effect="plain" round>
             {{ t('property.requiredTag') }}
@@ -158,7 +155,7 @@ function close() {
     </div>
     <el-empty v-else :description="t('property.empty')" :image-size="60" />
 
-    <!-- 新增属性：自定义类型 + 内置属性一键添加 -->
+    <!-- 新增属性：自定义类型 + 内置属性一键添加；操作说明置于左下 -->
     <div class="property-schema-add">
       <el-dropdown trigger="click" @command="addPropertyCommand">
         <el-button plain type="primary" :icon="Plus">
@@ -183,18 +180,18 @@ function close() {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <p class="property-schema-hint">{{ t('property.settingsHint') }}{{ t('property.dragHint') }}</p>
     </div>
-
-    <template #footer>
-      <el-button @click="close">{{ t('common.close') }}</el-button>
-    </template>
   </el-dialog>
 </template>
 
 <style scoped>
 .property-schema-hint {
-  margin: 0 0 12px;
+  margin: 0;
+  max-width: 100%;
   font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
   color: var(--app-text-secondary);
 }
 
@@ -212,9 +209,10 @@ function close() {
 }
 
 .property-schema-item {
-  display: flex;
+  display: grid;
+  /* 左右等宽：中间属性名保持视觉居中 */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -232,6 +230,7 @@ function close() {
 .property-schema-drag {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   flex-shrink: 0;
   cursor: grab;
   color: var(--app-text-secondary);
@@ -242,9 +241,17 @@ function close() {
   opacity: 0.45;
 }
 
+.property-schema-name {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
 .property-schema-meta {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex-shrink: 0;
 }
@@ -256,6 +263,10 @@ function close() {
 }
 
 .property-schema-add {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   margin-top: 14px;
 }
 </style>

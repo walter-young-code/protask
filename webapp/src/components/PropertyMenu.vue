@@ -11,6 +11,8 @@ const props = defineProps<{
   initialOpen?: boolean
   /** 甘特必要字段：删除锁定 */
   deleteDisabled?: boolean
+  /** 隐藏属性名右侧的下拉箭头（属性设置列表内使用） */
+  hideCaret?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,7 +48,7 @@ function requestDelete() {
     <template #reference>
       <span class="property-menu-trigger" @click.stop>
         {{ property.name }}
-        <el-icon class="property-menu-caret"><ArrowDown /></el-icon>
+        <el-icon v-if="!hideCaret" class="property-menu-caret"><ArrowDown /></el-icon>
       </span>
     </template>
 

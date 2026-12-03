@@ -557,12 +557,16 @@ function rowY(index: number): number {
   return index * ROW_HEIGHT
 }
 
-/** 摘要条轮廓：细长条 + 两端三角下标合并为单一多边形（视觉弱化：条高 3px、下标更短，边缘落在整数像素避免发虚） */
-function summaryPoints(x: number, width: number, midY: number): string {
+/**
+ * 摘要条轮廓：细长条 + 两端三角下标合并为单一多边形（边缘落在整数像素避免发虚）。
+ * 仅区分父/子两档：根级摘要保持原条高，子级及更深层统一再细一档。
+ */
+function summaryPoints(x: number, width: number, midY: number, depth: number): string {
   const cap = Math.min(4, width / 2)
-  const top = midY - 2
+  const isChild = depth > 0
+  const top = isChild ? midY - 1 : midY - 2
   const bottom = midY + 1
-  const tip = midY + 6
+  const tip = isChild ? midY + 5 : midY + 6
   const right = x + width
   return `${x},${top} ${right},${top} ${right},${tip} ${right - cap},${bottom} ${x + cap},${bottom} ${x},${tip}`
 }
@@ -889,7 +893,7 @@ onBeforeUnmount(() => {
                   <!-- 摘要任务汇总条：长条 + 两端三角下标单一多边形，避免拼接缝（无连接点） -->
                   <g v-else-if="bar.geo.summary" :title="t('gantt.summaryHint')">
                     <polygon
-                      :points="summaryPoints(bar.geo.x, bar.geo.width, rowY(bar.index) + ROW_HEIGHT / 2)"
+                      :points="summaryPoints(bar.geo.x, bar.geo.width, rowY(bar.index) + ROW_HEIGHT / 2, bar.row.depth)"
                       class="bar-summary"
                     />
                   </g>
