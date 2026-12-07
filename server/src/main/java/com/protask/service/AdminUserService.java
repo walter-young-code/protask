@@ -278,6 +278,27 @@ public class AdminUserService {
             project.setOwnerId(newOwnerId);
             project.setModifiedBy(operatorId);
             projectMapper.updateById(project);
+            // 新负责人必须是项目成员：项目列表（selectMyProjects）与 @提及通知均只认成员表，不认 owner_id
+            ensureOwnerMembership(project.getId(), newOwnerId);
+        }
+    }
+
+    /** 确保项目负责人拥有 admin 成员记录（缺失则补齐，角色低于 admin 则提升），与项目创建链路保持一致 */
+    private void ensureOwnerMembership(Long projectId, Long ownerId) {
+        ProjectMember member = projectMemberMapper.selectOne(new LambdaQueryWrapper<ProjectMember>()
+                .eq(ProjectMember::getProjectId, projectId)
+                .eq(ProjectMember::getUserId, ownerId));
+        if (member == null) {
+            ProjectMember created = new ProjectMember();
+            created.setProjectId(projectId);
+            created.setUserId(ownerId);
+            created.setRole(ProjectRole.ADMIN.getValue());
+            projectMemberMapper.insert(created);
+            return;
+        }
+        if (!ProjectRole.ADMIN.getValue().equals(member.getRole())) {
+            member.setRole(ProjectRole.ADMIN.getValue());
+            projectMemberMapper.updateById(member);
         }
     }
 

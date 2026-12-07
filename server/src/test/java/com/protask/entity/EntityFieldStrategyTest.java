@@ -40,6 +40,12 @@ class EntityFieldStrategyTest {
     }
 
     @Test
+    void userEmailAllowsNull() throws NoSuchFieldException {
+        // 管理后台清空邮箱（空串 → null），否则旧邮箱仍可用于密码找回
+        assertNullableUpdate(User.class, "email");
+    }
+
+    @Test
     void projectDescriptionAllowsNull() throws NoSuchFieldException {
         // 清空项目/模板描述（前端清空时传 null）
         assertNullableUpdate(Project.class, "description");

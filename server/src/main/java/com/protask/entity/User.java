@@ -35,6 +35,8 @@ public class User {
     private String lastName;
 
     /** 邮箱 */
+    // 管理后台支持清空邮箱（空串 → null）：默认 NOT_NULL 策略会跳过 null 致静默失败；所有 updateById 均基于全量加载实体，ALWAYS 安全
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String email;
 
     /** 头像 URL */

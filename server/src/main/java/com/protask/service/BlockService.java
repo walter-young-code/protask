@@ -224,6 +224,11 @@ public class BlockService {
             copy.setTitle(block.getTitle());
             copy.setFields(block.getFields() != null ? new HashMap<>(block.getFields()) : new HashMap<>());
             copy.setSortOrder(block.getSortOrder());
+            // 排程属性必须随副本保留：调用方随后会复制依赖边，缺失这些字段会让依赖关系存在却不产生任何排程效果
+            copy.setMilestone(block.getMilestone());
+            copy.setScheduleMode(block.getScheduleMode());
+            copy.setDurationDays(block.getDurationDays());
+            copy.setStartConstraint(block.getStartConstraint());
             copy.setCreatedBy(userId);
             copy.setModifiedBy(userId);
             copy.setCreateAt(now);

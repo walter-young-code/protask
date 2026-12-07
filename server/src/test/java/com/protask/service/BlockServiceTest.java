@@ -12,9 +12,11 @@ import com.protask.permission.ProjectPermission;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -148,5 +150,28 @@ class BlockServiceTest {
 
         verify(attachmentService).deleteByProject(PROJECT_ID);
         assertNotNull(card.getDeleteAt());
+    }
+
+    @Test
+    void copyBlocksFromProjectPreservesScheduleAttributes() {
+        Block source = textBlock();
+        source.setType(BlockTypes.CARD);
+        source.setMilestone(true);
+        source.setScheduleMode("auto");
+        source.setDurationDays(5);
+        source.setStartConstraint(LocalDate.of(2026, 1, 1));
+        when(blockMapper.selectList(any())).thenReturn(List.of(source));
+
+        blockService.copyBlocksFromProject(PROJECT_ID, 200L, USER_ID);
+
+        // 排程属性必须随副本保留，否则调用方复制的依赖边不会产生任何排程效果
+        ArgumentCaptor<Block> captor = ArgumentCaptor.forClass(Block.class);
+        verify(blockMapper).insert(captor.capture());
+        Block copy = captor.getValue();
+        assertEquals(200L, copy.getProjectId());
+        assertEquals(Boolean.TRUE, copy.getMilestone());
+        assertEquals("auto", copy.getScheduleMode());
+        assertEquals(5, copy.getDurationDays());
+        assertEquals(LocalDate.of(2026, 1, 1), copy.getStartConstraint());
     }
 }

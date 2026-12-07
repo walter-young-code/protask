@@ -18,6 +18,7 @@ import com.protask.permission.PermissionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -336,6 +337,55 @@ class AdminUserServiceTest {
         // 0=清除团队归属：resolveTeamId 返回 null，需真正写入（ALWAYS 策略）
         assertNull(target.getTeamId());
         verify(userMapper).updateById(target);
+    }
+
+    @Test
+    void deleteUser_addsMemberRowForNewOwner() {
+        User target = user(OTHER_ID, "user", 1);
+        when(userMapper.selectById(OTHER_ID)).thenReturn(target);
+        when(passwordEncoder.encode(anyString())).thenReturn("random-password");
+        Project project = new Project();
+        project.setId(10L);
+        project.setOwnerId(OTHER_ID);
+        when(projectMapper.selectList(any())).thenReturn(List.of(project));
+        when(projectMemberMapper.selectList(any())).thenReturn(List.of());
+        // 新负责人（执行注销的管理员）尚无成员记录
+        when(projectMemberMapper.selectOne(any())).thenReturn(null);
+
+        adminUserService.deleteUser(ADMIN_ID, OTHER_ID, null);
+
+        // 负责人必须是项目成员，否则项目列表与 @提及通知都会漏掉他
+        ArgumentCaptor<com.protask.entity.ProjectMember> captor =
+                ArgumentCaptor.forClass(com.protask.entity.ProjectMember.class);
+        verify(projectMemberMapper).insert(captor.capture());
+        assertEquals(10L, captor.getValue().getProjectId());
+        assertEquals(ADMIN_ID, captor.getValue().getUserId());
+        assertEquals("admin", captor.getValue().getRole());
+    }
+
+    @Test
+    void deleteUser_upgradesExistingMemberToAdmin() {
+        User target = user(OTHER_ID, "user", 1);
+        when(userMapper.selectById(OTHER_ID)).thenReturn(target);
+        when(userMapper.selectById(5L)).thenReturn(user(5L, "user", 1));
+        when(passwordEncoder.encode(anyString())).thenReturn("random-password");
+        Project project = new Project();
+        project.setId(10L);
+        project.setOwnerId(OTHER_ID);
+        when(projectMapper.selectList(any())).thenReturn(List.of(project));
+        com.protask.entity.ProjectMember viewer = new com.protask.entity.ProjectMember();
+        viewer.setProjectId(10L);
+        viewer.setUserId(5L);
+        viewer.setRole("viewer");
+        when(projectMemberMapper.selectOne(any())).thenReturn(viewer);
+
+        adminUserService.deleteUser(ADMIN_ID, OTHER_ID, 5L);
+
+        // 接管人原为 viewer：成为负责人后成员角色需提升为 admin，与项目创建链路一致
+        assertEquals(5L, project.getOwnerId());
+        assertEquals("admin", viewer.getRole());
+        verify(projectMemberMapper).updateById(viewer);
+        verify(projectMemberMapper, never()).insert(any(com.protask.entity.ProjectMember.class));
     }
 
     private AdminUserQuery query() {
