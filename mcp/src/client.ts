@@ -33,6 +33,19 @@ export class ApiError extends Error {
   }
 }
 
+/** 凭证失效（HTTP 401 或业务 code=401）：Harness 据此清除 token 并提示重新登录 */
+export class AuthExpiredError extends ApiError {
+  constructor(status = 401, code = 401, message = '登录已失效，请重新登录 ProTask') {
+    super(status, code, message)
+  }
+}
+
+/** token 模式鉴权配置：token 由外部（Electron safeStorage）提供，失效时回调通知 */
+export interface TokenAuthOptions {
+  token: string | (() => string | null | undefined)
+  onAuthExpired?: () => void
+}
+
 /** 项目卡片属性模板中的单个选项 */
 export interface PropertyOption {
   id: string
@@ -59,12 +72,30 @@ export interface ProjectMemberVO {
 export class ProTaskClient {
   private token: string | null = null
   private loginPromise: Promise<void> | null = null
+  private tokenMode = false
+  private username = ''
+  private password = ''
+  private tokenSource?: string | (() => string | null | undefined)
+  private onAuthExpired?: () => void
 
+  /** 密码模式（stdio MCP 服务沿用）：内部登录、失效自动重登一次 */
+  constructor(baseUrl: string, username: string, password: string)
+  /** token 模式（Harness）：不保存密码，失效抛 AuthExpiredError 并回调 */
+  constructor(baseUrl: string, auth: TokenAuthOptions)
   constructor(
     private readonly baseUrl: string,
-    private readonly username: string,
-    private readonly password: string,
-  ) {}
+    auth: string | TokenAuthOptions,
+    password?: string,
+  ) {
+    if (typeof auth === 'string') {
+      this.username = auth
+      this.password = password ?? ''
+    } else {
+      this.tokenMode = true
+      this.tokenSource = auth.token
+      this.onAuthExpired = auth.onAuthExpired
+    }
+  }
 
   private async login(): Promise<void> {
     // 并发调用时共享同一次登录，避免重复登录触发限流
@@ -87,22 +118,48 @@ export class ProTaskClient {
     return this.loginPromise
   }
 
+  /** 凭证失效：清空 token、通知外部并抛出 AuthExpiredError */
+  private expire(message: string): never {
+    this.token = null
+    try {
+      this.onAuthExpired?.()
+    } catch {
+      // 外部回调异常不应掩盖凭证失效本身
+    }
+    throw new AuthExpiredError(401, 401, message)
+  }
+
+  private resolveToken(): string | null {
+    if (!this.tokenMode) return this.token
+    const token = typeof this.tokenSource === 'function' ? this.tokenSource() : this.tokenSource
+    return token || null
+  }
+
   /**
-   * 统一鉴权请求：注入语言与 token；尚未登录时先登录。
+   * 统一鉴权请求：注入语言与 token；密码模式尚未登录时先登录。
    * 401 重登重试由 withRelogin 统一处理。
    */
   private async fetchWithAuth(path: string, init: RequestInit = {}): Promise<Response> {
-    if (!this.token) await this.login()
+    let token: string | null
+    if (this.tokenMode) {
+      token = this.resolveToken()
+      if (!token) this.expire('未登录或登录已失效，请重新登录 ProTask')
+    } else {
+      if (!this.token) await this.login()
+      token = this.token
+      if (!token) throw new ApiError(401, 401, '登录失败：未获取到 token')
+    }
     const headers = new Headers(init.headers)
     headers.set('Accept-Language', 'zh-CN')
-    headers.set('Authorization', `Bearer ${this.token}`)
+    headers.set('Authorization', `Bearer ${token}`)
     return fetch(`${this.baseUrl}${path}`, { ...init, headers })
   }
 
   /**
-   * 带一次重登重试的请求：read 负责解析响应并标记凭证是否失效，
-   * 失效则清 token 重新登录后重发一次（只重试一次，避免错误凭证无限循环）。
-   * JSON、multipart、二进制下载共用这一条重登链路。
+   * 带失效处理的请求：read 负责解析响应并标记凭证是否失效。
+   * - token 模式：失效即清 token、回调并抛 AuthExpiredError，不做密码重登；
+   * - 密码模式：清 token 重新登录后重发一次（只重试一次，避免错误凭证无限循环）。
+   * JSON、multipart、二进制下载共用这一条链路。
    */
   private async withRelogin<T>(
     path: string,
@@ -112,10 +169,16 @@ export class ProTaskClient {
     let res = await this.fetchWithAuth(path, init)
     let outcome = await read(res)
     if (outcome.authFailed) {
+      if (this.tokenMode) {
+        this.expire('登录已失效，请重新登录 ProTask')
+      }
       this.token = null
       await this.login()
       res = await this.fetchWithAuth(path, init)
       outcome = await read(res)
+      if (outcome.authFailed) {
+        this.expire('重新登录后凭证仍被拒绝，请检查账号状态或密码')
+      }
     }
     return outcome.value
   }

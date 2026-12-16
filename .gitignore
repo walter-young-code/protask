@@ -4,6 +4,7 @@ node_modules/
 # 构建产物
 webapp/dist/
 server/target/
+harness/out/
 *.tsbuildinfo
 
 # 运行时上传文件（图片公开目录 + 附件私有目录）
